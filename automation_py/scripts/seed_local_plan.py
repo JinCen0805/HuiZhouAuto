@@ -50,6 +50,9 @@ def main() -> int:
     parser.add_argument("--department-id", default=TARGET_DEPT_ID)
     parser.add_argument("--department-name", default=TARGET_DEPT_NAME)
     parser.add_argument("--amount", type=float, default=100000.0)
+    parser.add_argument("--code-prefix", default="AA-UI-AUTO",
+                        help="计划编码前缀；默认 AA- 使新计划排在列表最前（GP 开头的存量计划里"
+                             "有 valid_from 在未来的，后端判为不可引用且页面仍展示）")
     args = parser.parse_args()
 
     conn = connect()
@@ -69,16 +72,17 @@ def main() -> int:
                 return 1
 
             now = datetime.now()
-            # 注意：本地 MySQL 容器时区可能是 UTC，valid_from 用 NULL 避免“未来生效”校验失败
+            # 注意：本地 MySQL 容器时区可能是 UTC，valid_from 用 NULL 避免“未来生效”校验失败；
+            # 可发起列表按 valid_until ASC 排序；到期日设近（1 天后）让种子计划排在列表最前、被 S01 优先拾取
             valid_from = None
-            valid_until = datetime(2035, 12, 31, 23, 59, 59)
+            valid_until = now + timedelta(days=1)
             seeded = []
             for index in range(args.count):
                 stamp = now.strftime("%Y%m%d%H%M%S") + f"{index:02d}"
                 row = dict(source)
                 row.update({
                     "uuid": uuid.uuid4().hex,
-                    "reserve_code": f"YJ-UI-AUTO-{stamp}",
+                    "reserve_code": f"{args.code_prefix}-{stamp}",
                     "source_budget_detail_id": None,
                     "project_name": f"UI自动化-种子预算计划-{stamp}",
                     "department_id": args.department_id,
@@ -111,6 +115,37 @@ def main() -> int:
                 placeholders = ", ".join(["%s"] * len(row))
                 cur.execute(f"INSERT INTO project_reserve ({columns}) VALUES ({placeholders})",
                             list(row.values()))
+                # 采购申请页的“可发起预算计划”列表读的是 budget_plan_read_model，
+                # 只插 project_reserve 不会出现在页面；这里同步插一条 status_code=0 未发起的读模型行
+                read_model = {
+                    "reserve_code": row["reserve_code"],
+                    "budget_uuid": row["uuid"],
+                    "budget_year": row["budget_year"],
+                    "project_name": row["project_name"],
+                    "project_type": row.get("project_type"),
+                    "project_status": "未执行",
+                    "status_code": 0,
+                    "status_text": "未发起",
+                    "department": args.department_name,
+                    "department_id": None,
+                    "category_code": row.get("category_code"),
+                    "category_name": row.get("category_name"),
+                    "government_procurement": "否",
+                    "sme_reserve": "否",
+                    "micro_enterprise_subcontract_reserve": row.get("micro_enterprise_subcontract_reserve"),
+                    "budget_source": row.get("budget_source"),
+                    "budget_amount": args.amount,
+                    "available_amount": args.amount,
+                    "approval_status": "APPROVED",
+                    "version": 1,
+                    "projection_time": now,
+                    "source_modify_time": now,
+                }
+                rm_columns = ", ".join(f"`{key}`" for key in read_model)
+                rm_placeholders = ", ".join(["%s"] * len(read_model))
+                cur.execute(
+                    f"INSERT INTO budget_plan_read_model ({rm_columns}) VALUES ({rm_placeholders})",
+                    list(read_model.values()))
                 seeded.append(row["reserve_code"])
 
             print(f"已为 {args.department_name} 种入 {len(seeded)} 条预算计划：")

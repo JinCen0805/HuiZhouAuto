@@ -66,11 +66,18 @@ def s01_apply(session, ctx: dict) -> dict:
     else:
         tried: set[str] = set()
         saved = False
+        pages_seen = 0
         for _attempt in range(10):
             entries = page.selectable_plan_entries()
             candidate = next((e for e in entries if e["text"] not in tried), None)
             if candidate is None:
-                break
+                # 本页可发起计划都试过了：翻页继续（本地反复跑会把第一页计划消耗完）
+                pages_seen += 1
+                if pages_seen > 5 or not page.next_page():
+                    break
+                page.page.wait_for_timeout(1200)
+                tried.clear()
+                continue
             tried.add(candidate["text"])
             ctx["plan_text"] = candidate["text"]
             try:

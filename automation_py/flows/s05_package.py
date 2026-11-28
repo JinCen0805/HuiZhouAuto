@@ -21,11 +21,26 @@ def s05_package(session, ctx: dict) -> dict:
     for index in range(1, plan_count + 1):
         subpackage_name = f"{ctx['project_name']}-子包{index}"
         page.add_subpackage(editor, subpackage_name)
-        wait_until(
-            lambda name=subpackage_name: page.editor_contains(editor, name),
-            timeout_s=20,
-            message=f"新增子包后编辑页未出现子包名 {subpackage_name!r}",
-        )
+        # 本机同时跑 20+ 服务（含 OnlyOffice）时编辑页重渲染会变慢，等待放宽到 45s
+        try:
+            wait_until(
+                lambda name=subpackage_name: page.editor_contains(editor, name),
+                timeout_s=45,
+                message=f"新增子包后编辑页未出现子包名 {subpackage_name!r}",
+            )
+        except TimeoutError:
+            # 编辑页可能已重载（frame 换代），按 URL 重新取一次再判定
+            from core import browser as browser_helpers
+
+            fresh = browser_helpers.get_frame(session.page,
+                                              "packageManagement/editor/index.html",
+                                              timeout_ms=15000)
+            editor = fresh
+            wait_until(
+                lambda name=subpackage_name: page.editor_contains(editor, name),
+                timeout_s=45,
+                message=f"新增子包后编辑页未出现子包名 {subpackage_name!r}（已重取 frame）",
+            )
         print(f"[S05] 子包已保存：{subpackage_name}")
     # 2026-11-27 起列表行无“确认”按钮，改为在编辑器底部确认锁定后再关闭
     where = page.confirm_in_editor(editor)

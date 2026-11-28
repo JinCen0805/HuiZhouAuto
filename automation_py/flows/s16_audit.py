@@ -29,6 +29,7 @@ from api.document_api import (
 )
 from api.hp_api import get_purchase_request
 from core.assert_helper import assert_true
+from core.step_mode import use_ui
 from flows.common import wait_until
 
 
@@ -124,6 +125,66 @@ def _reserve_amounts(review: dict) -> list[dict]:
     return rows
 
 
+def _ui_audit_flow(hp_session, auditor_session, audit_director_session, dept_director_session,
+                   audit: dict, audit_status: int, audit_id: str, ctx: dict) -> None:
+    """S16 全 UI：HP 编辑送审报告→推送主任复核→主任复核→推送审计；纪检审理→提交主任→主任办理。"""
+    from pages.audit_management import AuditManagementPage
+    from pages.jjjc_purchase_audit import JjjcPurchaseAuditPage
+
+    project_name = ctx["project_name"]
+
+    def _push_audit() -> str:
+        """推送审计：用候选接口取与自动化账号对应的审计员（“审计员甲”），按 userId 选单选。
+
+        候选接口要求承办部门主任权限，因此用主任会话查询。
+        """
+        row = find_audit(hp_session, ctx["request_code"]) or {}
+        submission_id = row.get("draftSubmissionId") or ""
+        candidates = audit_auditor_candidates(dept_director_session, audit_id, submission_id)
+        auditor = _pick_auditor(candidates)
+        return AuditManagementPage(dept_director_session).push_audit(
+            project_name, auditor.get("userId") or "")
+
+    # 按审计当前状态幂等推进（重试/续跑时已完成的步骤跳过；显示码以承办干事视角为准：
+    # 0 待推送 / 3 被退回 / 6 已驳回 / 8 主任复核中 / 9 主任复核通过待推送 / 1 审计中 / 2 已通过）
+    if audit_status in (0, 3, 6):
+        AuditManagementPage(hp_session).write_report_and_save(project_name)
+        print("[S16] 审计报告已保存（OnlyOffice 在线编辑器，UI）")
+        state = AuditManagementPage(hp_session).submit_to_director(project_name)
+        print(f"[S16] 已推送主任复核（UI），列表状态：{state}")
+        state = AuditManagementPage(dept_director_session).review_pass(project_name)
+        print(f"[S16] 承办部门主任复核通过（UI），列表状态：{state}")
+        state = _push_audit()
+        print(f"[S16] 已推送审计（UI），列表状态：{state}")
+    elif audit_status == 8:
+        print("[S16] 已提交主任复核，跳过报告编辑与推送复核")
+        state = AuditManagementPage(dept_director_session).review_pass(project_name)
+        print(f"[S16] 承办部门主任复核通过（UI），列表状态：{state}")
+        state = _push_audit()
+        print(f"[S16] 已推送审计（UI），列表状态：{state}")
+    elif audit_status == 9:
+        print("[S16] 主任已复核通过，直接推送审计")
+        state = _push_audit()
+        print(f"[S16] 已推送审计（UI），列表状态：{state}")
+    elif audit_status == 1:
+        print("[S16] 审计已在审计中，跳过 HP 侧初稿与推送")
+    elif audit_status == 2:
+        print(f"[S16] 审计已到 {audit_status}，跳过 HP 侧初稿与推送")
+    else:
+        raise AssertionError(f"未识别的审计状态：{audit_status}")
+
+    api = AuditApi(auditor_session)
+    status = int((api.detail(audit_id) or {}).get("auditStatus") or 0)
+    if status < 2:
+        review = api.review(audit_id)  # 只读：取子包预算计划数量/单价，供页面填写
+        state = JjjcPurchaseAuditPage(auditor_session).review(
+            project_name, _reserve_amounts(review), "自动化测试审计意见：同意")
+        print(f"[S16] 审计员审理完成（UI），纪检列表状态：{state}")
+    if int((api.detail(audit_id) or {}).get("auditStatus") or 0) < 3:
+        state = JjjcPurchaseAuditPage(audit_director_session).pass_director(project_name)
+        print(f"[S16] 审计部主任通过（UI），纪检列表状态：{state}")
+
+
 def s16_audit(hp_session, auditor_session, audit_director_session,
               dept_director_session, ctx: dict) -> dict:
     """完成审计推送、报告保存、审理与主任审批，断言申请单 status=20。"""
@@ -157,6 +218,20 @@ def s16_audit(hp_session, auditor_session, audit_director_session,
     # 2026-11-27 起增加审计状态 9「主任复核通过，待推送」：主任复核通过后、推送前失败时，
     # 重试/续跑会落在 9；_ensure_draft_and_push 会按行上的 draftSubmissionId/draftReviewPassed
     # 跳过提交与复核直接推送，因此与 0/6/8 走同一路径。
+    if use_ui("S16", ctx):
+        _ui_audit_flow(hp_session, auditor_session, audit_director_session, dept_director_session,
+                       audit, audit_status, audit_id, ctx)
+        record = wait_until(
+            lambda: (lambda r: r if r and int(r.get("status") or 0) in (19, 18, 10) else None)(
+                get_purchase_request(hp_session, ctx["request_code"], ctx["department_id"])
+            ),
+            timeout_s=30,
+            message="审计通过后申请单未进入待审查与方式分配",
+        )
+        print(f"[S16] 申请单状态={record.get('status')}（待审查与方式分配）OK")
+        ctx["audit_passed"] = True
+        return ctx
+
     if audit_status in (0, 6, 8, 9):
         _ensure_draft_and_push(hp_session, dept_director_session, audit, ctx["request_code"])
         wait_until(

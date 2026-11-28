@@ -1,7 +1,7 @@
 # 进度
 
 > 代码/能力/环境发生变化时更新本文件，用于跨会话交接；单次验证不逐条记录。
-> **当前状态：WP0~WP9 全部完成；S01~S20 除 S15/S16（OnlyOffice 编辑器）外均已改为 UI 操作（v2 分支）。**
+> **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。**
 
 ## 总览
 
@@ -171,9 +171,26 @@
     `FW-YWB-CG20260152`、4 唯一来源 `FW-YWB-CG20260153`（纪要页面上传）、7 议价 `FW-YWB-CG20260154`（A7）、
     7 比价 `GC-YWB-CG20260038`（A7），全部 success / status=9；报告目录
     `automation_py/reports/UI自动化-20261129-M{1,2,3,4,7Y,7B}-FU02/`。
-- S15/S16 评估：两步页面核心是 OnlyOffice 在线编辑器（需求书编辑页、审计报告编辑页），本地栈默认不启动
-  OnlyOffice（18099），走 UI 需先启动该容器（约 1.3GB 内存，属环境改动需确认）；线上 S16 已有
-  `AuditDraftPage` 编辑器保存路径（`HP_AUDIT_SAVE_MODE=editor`）。结论：暂保持接口路径，作为后续可选项。
+- S15/S16（OnlyOffice）也已改为 UI（2026-11-29 晚，本地 OnlyOffice 已启动 18099）：
+  - 新增 `pages/procurement_requirement.py`：列表编辑 → 文件行「选择模板编辑」→ 模板弹窗 → OnlyOffice
+    （DocsAPI 会用跨域 iframe 替换 #onlyoffice-editor，就绪判定为 18099 frame + frameEditorId）→
+    「保存并继续」→ 推送主任审批；政采多一份「采购实施计划」；
+  - 新增 `pages/audit_management.py`：HP 审计管理【编辑送审报告】（模板弹窗 → OnlyOffice → #draftSave
+    就绪后保存）→【推送主任复核】→ 主任【复核】#draftApprove 通过 →【推送审计】选审计员
+    （候选接口取 userId，按值选单选，避免选错审计员）；
+  - 新增 `pages/jjjc_purchase_audit.py`：纪检【审理】→ 审计报告模板/编辑器（reportEditor.html）保存 →
+    填审计建议数量/单价与意见 →【提交主任审批】→ 主任【办理】#directorPassBtn 通过；
+  - S16 按审计状态幂等推进（0/3/6 全流程、8 只复核+推送、9 只推送、1/2 跳过），重试不再重复编辑；
+  - 验证：全新方式 2 链 `HW-YWB-CG20260240`（S15 UI 14s）→ 续跑 S16：HP 报告保存→推送复核→主任复核→
+    推送审计（审计员甲）→ 纪检审理（OnlyOffice）→ 提交主任 → 主任通过 → 申请单 19，后续 S17~S20
+    全 UI → status=9。
+- 六方式最终回归（**全 UI，含 S15/S16 OnlyOffice**，顺序执行、均 0 次重试，每条 25 处 UI 操作日志）：
+  1 委托 `HW-YWB-CG20260241`（420s）、2 比选 `GC-YWB-CG20260042`（重跑）、3 竞争谈判
+  `GC-YWB-CG20260043`（重跑）、4 唯一来源 `HW-YWB-CG20260243`（439s，纪要页面上传）、
+  7 议价 `GC-YWB-CG20260040`（426s，A7）、7 比价 `GC-YWB-CG20260041`（426s，A7），
+  全部 success / status=9；S15 每条约 14s、S16（HP 报告保存/复核/推送审计 + 纪检审理/主任办理）约 37s。
+  说明：首轮 M2/M3 在 S05 分包偶发失败（前后方式均通过、单独重跑通过），判定为本地栈瞬时抖动。
+  报告目录 `automation_py/reports/UI自动化-20261129-M{1,4,7Y,7B}-ALL01/`、`-M{2,3}-ALL02/`。
 - 验证：`env_check.py` PASS 39 / WARN 1（OnlyOffice 可选）/ FAIL 0；`pytest -q` 50 passed / 4 skipped；
   六种方式全链均 success / status=9（0 次重试）：
   1 委托 FW-YWB-CG20260136（332s）、2 比选 FW-YWB-CG20260135、3 竞争谈判 FW-YWB-CG20260137、

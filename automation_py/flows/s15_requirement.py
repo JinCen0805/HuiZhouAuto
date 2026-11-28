@@ -10,6 +10,7 @@ from api.document_api import (
 from api.hp_api import get_purchase_request
 from api.approval_api import ApprovalApi
 from core.assert_helper import assert_true
+from core.step_mode import use_ui
 from flows.approval_ui import approve_task
 from flows.common import wait_until
 
@@ -39,19 +40,28 @@ def s15_requirement(session, director_session, ctx: dict) -> dict:
     project_type = record.get("projectType")
 
     if status == 15:
-        templates = list_templates(session, record["uuid"], "REQUIREMENT")
-        template = _pick_template(templates, government, project_type)
-        print(f"[S15] 选择模板：{template.get('sourceFileName') or template.get('templateCode')}")
-        document = create_by_template(
-            session, record["uuid"], template["uuid"], "REQUIREMENT",
-            idempotency_key=f"{ctx['run_id']}-REQ",
-        )
-        document_uuid = document["documentUuid"]
+        if use_ui("S15", ctx):
+            # 采购需求在线编制：列表编辑 → 文件行选模板编辑 → OnlyOffice 保存并继续 → 推送主任审批
+            from pages.procurement_requirement import ProcurementRequirementPage
 
-        saved = confirm_save(session, document_uuid)
-        assert_true(saved.get("documentStatus") == "SAVED", f"需求书保存失败：{saved}")
-        print(f"[S15] 需求书已保存：{saved.get('fileName')}")
-        submit_draft(session, record["uuid"], document_uuid)
+            state = ProcurementRequirementPage(session).edit_and_submit(
+                record["requestCode"], government)
+            print(f"[S15] 已在编制页保存并推送主任审批（UI），列表状态：{state}")
+            document_uuid = ""
+        else:
+            templates = list_templates(session, record["uuid"], "REQUIREMENT")
+            template = _pick_template(templates, government, project_type)
+            print(f"[S15] 选择模板：{template.get('sourceFileName') or template.get('templateCode')}")
+            document = create_by_template(
+                session, record["uuid"], template["uuid"], "REQUIREMENT",
+                idempotency_key=f"{ctx['run_id']}-REQ",
+            )
+            document_uuid = document["documentUuid"]
+
+            saved = confirm_save(session, document_uuid)
+            assert_true(saved.get("documentStatus") == "SAVED", f"需求书保存失败：{saved}")
+            print(f"[S15] 需求书已保存：{saved.get('fileName')}")
+            submit_draft(session, record["uuid"], document_uuid)
         wait_until(
             lambda: (lambda r: r if r and int(r.get("status") or 0) == 16 else None)(
                 get_purchase_request(session, ctx["request_code"], ctx["department_id"])
