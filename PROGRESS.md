@@ -207,43 +207,81 @@
   4 唯一来源 `HW-YWB-CG20260227`、7 院内议价 `HW-YWB-CG20260228`（A7）、7 院内比价 `FW-YWB-CG20260145`（A7），
   全部 success / status=9。报告目录 `automation_py/reports/UI自动化-20261128-M{1,2,3,4,7Y,7B}-UI01/`（M2 为 UI03）。
 
-## 2026-11-29 纯 UI 改造（v2 分支）
+## 2026-11-29 纯 UI 改造 + 兼容代码清理（v2 分支）
 
-按“一个接口都不调”的要求，把自动化主链从“UI 操作 + 接口断言/定位”改为**纯 UI**：
+### 1. 纯 UI 改造
 
-- 登录：BrowserSession.open() 改为登录页填表 + 选平台卡片/角色 + 点【进入】，验证码用
-  **ddddocr OCR**（识别为空/错误自动换图重试 ≤4 次）；成功后缓存 storageState + 落地 URL（47h）；
-  session.api() 改为抛错，防止链路内直调接口。
-- 状态断言：新增 lows/ui_state.py，统一读列表状态列文案（采购申请/调研项目），模块 iframe
-  被 changeView 隐藏或销毁时自动重开；各步骤状态判定全部改为页面文案。
-- 待办定位：pages/approval_workbench.py 增加按行内容定位（申请编号精确 + 流程名称/任务名称包含），
-  lows/approval_ui.py 改为 	odo_node/wait_todo/approve_task，不再依赖 list_todo 的 taskId。
-- S01/S04/S05：同名防重、监督员、分包确认、状态断言改为页面；
-- S06/S07/S10/S13：调研信息/公告/资格性审查/论证完成改为读调研项目列表状态；
-- S11：抽取条件从规划页候选 DOM 选（文本“（N人）”），勾选/拨号登记全页面，通知方式固定手工拨号；
-- S15/S16/S17/S18/S19/S20：编制、审计、需求审查、方式分配、执行申请全部改页面；S16 审计状态读
-  HP/纪检审计列表文案，推送审计按候选人卡片文案选“审计员甲”；
-- S19 增加“分配单管理页签是否已提交”的幂等判定（限定表格作用域，避免误判）；
-- S20 执行项目 A4→A6 改为每轮**重新搜索**列表轮询（表格数据是快照，原实现读不到刷新）；
-- 单元/冒烟测试同步改为纯 UI（	ests/unit/test_orchestrator.py、	est_s01_guard.py、
-  	ests/smoke/test_smoke.py）；seed_local_plan.py 改为同时写 udget_plan_read_model 且到期日
-  设为 1 天后，使种子计划排在可发起列表最前（本地计划耗尽时的恢复手段）。- 纯 UI 验证（本地，2026-11-29 下午）：
-  - 全链（方式 2，全新）：S01~S20 全绿，status=采购中；S15 20.9s、S16 43.9s（OnlyOffice 真保存）、
-    S19 28.7s、S20 41.3s；
-  - **六方式回归（纯 UI）** 均 0 次重试、OnlyOffice 保存成功、执行项目 A6 确认：
-    1 委托 `FW-YWB-CG20260167`（518s）、2 比选 `FW-YWB-CG20260168`（489s）、
-    3 竞争谈判 `FW-YWB-CG20260169`（485s）、4 唯一来源 `FW-YWB-CG20260170`（487s，纪要页面上传）、
-    7 议价 `FW-YWB-CG20260171`（490s）、7 比价 `FW-YWB-CG20260172`（485s），全部 success / 采购中；
-    报告目录 `automation_py/reports/UI自动化-20261129-M{1,2PURE03,3,4,7Y,7B}-PURE/`，
-    汇总 `reports/impact-verify-20261128/chain-summary-pureui.txt`；
-  - 全量 pytest：**49 passed / 3 skipped**（3 个为需显式开启的全链/MQ 桥接用例），
-    日志 `reports/impact-verify-20261128/pytest-pureui-final3.log`；
-  - 登录验证码 OCR 实测：ddddocr 单张 ~5ms，多角色账号（bailu/采购执行部门主任、sjbzr/审计部主任）
-    显式选角色均成功；缓存会话新增 `.role` sidecar，旧缓存无角色信息时自动重登。- 纯 UI 清理（同日）：删除不再使用的兼容/回落代码——
-  `core/step_mode.py`（HP_*_MODE 开关）、`core/office_files.py`、`pages/audit_draft.py`、
-  `scripts/online_smoke.py`、`api/{approval_api,argument_api,audit_report,demand_review_api,
-  jjjc_api,method_api,professor_mock,survey_api}.py`；`api/document_api|hp_api|audit_api|
-  execution_api` 只保留结果核对工具用到的只读函数；`pages/survey_project.publish_now_by_api`、
-  `pages/survey_argument` 的“接口指定组长”分支、`local_draw_bridge.ensure_result_bindings`、
-  `config.professor_mock_base` 一并删除；`tests/flows/test_approval_api.py` 改名
-  `test_approval_todo.py`。历史章节提到的 HP_*_MODE / online_smoke 均已不存在。
+按“一个接口都不调”的要求，自动化主链从“UI 操作 + 接口断言/定位”改为**纯 UI**：
+
+- 登录：`BrowserSession.open()` 改为登录页填表（验证码用 **ddddocr OCR**，识别为空/错误自动
+  换图重试 ≤4 次）→ 选平台卡片/角色 → 点【进入】；成功后缓存 storageState + 落地 URL + 角色
+  sidecar（47h），旧缓存缺角色信息时自动重登；`BrowserSession.api()` 改为直接抛错，
+  防止链路内直调接口。
+- 状态断言：新增 `flows/ui_state.py`，统一读列表状态列文案（采购申请/调研项目）；模块 iframe
+  被 `changeView` **隐藏而非销毁**，页面对象缓存按“frame 未销毁 + 模块 iframe 可见”判定失效；
+  `core/browser.get_frame` 优先返回可见 iframe（避免拿到同 URL 的隐藏旧模块页）。
+- 待办定位：`pages/approval_workbench.py` 按行内容定位（申请编号精确 + 流程名称/任务名称包含），
+  `flows/approval_ui.py` 改为 `todo_node/wait_todo/approve_task`，不再依赖 `list_todo` 的 taskId。
+- 业务步骤：
+  - S01/S04/S05：同名防重、监督员（弹窗下拉按文案选）、分包确认、状态断言改页面；
+  - S06/S07/S10/S13：调研信息/公告/资格性审查/论证完成改为读调研项目列表状态；
+  - S11：抽取条件从规划页候选 DOM 选（文本“（N人）”），勾选/拨号登记全页面，
+    通知方式固定**手工拨号**（去掉 mock 回调与接口条件）；
+  - S15/S16/S17/S18/S19/S20：编制、审计、需求审查、方式分配、执行申请全部改页面；
+    S16 审计状态读 HP/纪检审计列表文案、推送审计按候选人卡片文案选“审计员甲”、
+    纪检审理不再回填数量单价（页面已预填）；
+  - S19 增加“分配单管理页签是否已提交”幂等判定（限定表格作用域，避免命中待分配表误判）；
+  - S20 执行项目 A4→A6 改为每轮**重新搜索**列表轮询（表格数据是快照）。
+- 编排/脚本：orchestrator 续跑与最终状态改为读采购申请列表状态文案；`run_full_chain` 去掉
+  `get_user_info`/`find_latest_request`；`seed_local_plan.py` 同时写 `budget_plan_read_model`、
+  到期日设为 1 天后（种子计划排在可发起列表最前，本地计划耗尽时恢复）。
+- 测试同步：`tests/unit/test_orchestrator.py`、`test_s01_guard.py`、`tests/smoke/test_smoke.py`
+  改为纯 UI（登录、页面加载、关键列表渲染、续跑映射、S01 防重、审批待办只读）。
+- 环境依赖：ddddocr（`python -m pip install --user ddddocr`）、OnlyOffice 18099（S15/S16
+  真实编辑器保存）；本地 MQ 桥接 / Redis key 同步属环境基础设施，不是业务接口。
+
+### 2. 纯 UI 验证（本地）
+
+- 全链（方式 2，全新）：S01~S20 全绿，status=采购中；S15 20.9s、S16 43.9s（OnlyOffice 真保存）、
+  S19 28.7s、S20 41.3s。
+- **六方式回归（纯 UI）** 均 0 次重试、OnlyOffice 保存成功、执行项目 A6 确认、final_status=采购中：
+  1 委托 `FW-YWB-CG20260167`（518s）、2 比选 `FW-YWB-CG20260168`（489s）、
+  3 竞争谈判 `FW-YWB-CG20260169`（485s）、4 唯一来源 `FW-YWB-CG20260170`（487s，纪要页面上传）、
+  7 议价 `FW-YWB-CG20260171`（490s）、7 比价 `FW-YWB-CG20260172`（485s）；
+  报告目录 `automation_py/reports/UI自动化-20261129-M{1,2PURE03,3,4,7Y,7B}-PURE/`，
+  汇总 `reports/impact-verify-20261128/chain-summary-pureui.txt`。
+- 全量 pytest：**49 passed / 3 skipped**（3 个为需显式开启的全链/MQ 桥接用例）。
+- 登录 OCR：ddddocr 单张 ~5ms；多角色账号（bailu/采购执行部门主任、sjbzr/审计部主任）
+  显式选角色均成功。
+
+### 3. 兼容/回落代码清理（保持代码干净）
+
+审计结论：链路里已没有任何 api 回落/兼容分支；`api/` 只剩结果核对工具用的只读封装。
+共删除 27 个文件（-1130 行）：
+
+| 类别 | 删除内容 | 原因 |
+|---|---|---|
+| 执行方式开关 | `core/step_mode.py`（`HP_STEP_MODE` / `HP_<STEP>_MODE` 的 api 回落） | 纯 UI 唯一实现，`use_ui()` 已无调用方 |
+| 旧接口旁路 | `core/office_files.py`（纪要接口上传）、`pages/audit_draft.py`（旧接口审计编辑器路径）、`pages/survey_project.publish_now_by_api`、`pages/survey_argument` 的“接口指定组长”分支 | 对应 UI 路径已替代，分支不可达 |
+| 旧只读冒烟 | `scripts/online_smoke.py` | 直调接口、与纯 UI 冲突；能力由 `env_check.py` + `pytest tests/smoke` 覆盖 |
+| 仅旧链路使用的 api | `approval_api`、`argument_api`、`audit_report`、`demand_review_api`、`jjjc_api`、`method_api`、`professor_mock`、`survey_api` | 无任何引用 |
+| 本地 mock 残留 | `local_draw_bridge.ensure_result_bindings`、`config.professor_mock_base`（`HP_PROFESSOR_MOCK_BASE`） | 语音自动通知 mock 路径已移除（固定手工拨号） |
+| 测试同步 | `tests/flows/test_approval_api.py` → `test_approval_todo.py` | 名称与实现一致（已是 UI 待办只读校验） |
+
+- `api/` 现仅保留 4 个**只读**模块（供工具脚本，不进主链）：`hp_api`（用户信息/申请列表）、
+  `document_api`（审计列表/查审计）、`audit_api`（审计详情）、`execution_api`（执行项目详情/
+  经办人）；写操作函数（`commit_audit`、`save_review`、`push_audit`、`create_by_template` 等）已删。
+- 引用关系自检：`flows/` 内无 `from api.` / `session.api(`；`core/`、`pages/`、`scripts/` 对
+  被删模块引用为 0；`BrowserSession.api()` 保留为“直调即抛错”的护栏。
+- 文档同步：README / automation_py/README / docs 去掉已删除的 `online_smoke`、
+  `HP_AUDIT_SAVE_MODE`、`api/method_api`、`api/audit_report` 引用；历史章节提到的
+  `HP_*_MODE` / online_smoke 均已不存在。
+- 清理后验证：全量 pytest 49 passed / 3 skipped；一条全新全链（方式 2）S01~S20 全绿、
+  status=采购中、执行项目 A6（含 S13 页面指定组长路径）；`pytest tests/smoke` 25 passed。
+
+### 4. 保留的非页面依赖（边界）
+
+本地基础设施脚本：`scripts/local_env.py`（纪检登录 key Redis 同步）、
+`scripts/local_draw_bridge.py`（HP→professor 抽取建项 MQ 桥接）、计划种子/数据清理。
+它们不调业务接口，属环境模拟；`env_check.py` / `probe_online_precheck.py` /
+`verify_online_result.py` 三个工具脚本用独立 `login_http` + 只读接口做核对，不进主链。
