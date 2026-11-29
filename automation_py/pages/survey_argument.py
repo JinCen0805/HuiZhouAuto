@@ -67,25 +67,19 @@ class SurveyArgumentPage:
         frame.locator("#closeSit").wait_for(state="visible", timeout=20000)
         return frame
 
-    def designate_first_leader(self, situation_frame, survey_uuid: str = "") -> str:
-        """读取候选专家组长的 data-uuid，直接调接口指定（避免异步弹窗时序问题）。"""
-        from api.argument_api import ArgumentApi
-
+    def designate_first_leader(self, situation_frame) -> str:
+        """页面「设为组长」（二次确认）指定专家组长；返回专家 expertUuid。"""
         button = situation_frame.locator(".designate-btn").first
         button.wait_for(state="visible", timeout=15000)
         expert_uuid = button.get_attribute("data-uuid") or ""
         if not expert_uuid:
             raise LookupError("未读取到专家组长的 expertUuid")
-        if survey_uuid:
-            ArgumentApi(self.session).designate_leader(survey_uuid, expert_uuid)
-        else:
-            # 页面路径：「设为组长」会弹“确认指定该专家为组长？”二次确认
-            button.click()
-            browser_helpers.confirm_dialog(self.page, situation_frame)
-            situation_frame.wait_for_timeout(2500)
-            msg = browser_helpers.wait_for_msg(self.page, situation_frame, timeout_ms=3000)
-            if "已指定组长" not in msg:
-                raise AssertionError(f"页面指定组长未成功：{msg or '无提示信息'}")
+        button.click()
+        browser_helpers.confirm_dialog(self.page, situation_frame)
+        situation_frame.wait_for_timeout(2500)
+        msg = browser_helpers.wait_for_msg(self.page, situation_frame, timeout_ms=3000)
+        if "已指定组长" not in msg:
+            raise AssertionError(f"页面指定组长未成功：{msg or '无提示信息'}")
         close = situation_frame.locator("#closeSit")
         if close.count() > 0:
             close.click()

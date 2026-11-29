@@ -239,4 +239,11 @@
   - 全量 pytest：**49 passed / 3 skipped**（3 个为需显式开启的全链/MQ 桥接用例），
     日志 `reports/impact-verify-20261128/pytest-pureui-final3.log`；
   - 登录验证码 OCR 实测：ddddocr 单张 ~5ms，多角色账号（bailu/采购执行部门主任、sjbzr/审计部主任）
-    显式选角色均成功；缓存会话新增 `.role` sidecar，旧缓存无角色信息时自动重登。
+    显式选角色均成功；缓存会话新增 `.role` sidecar，旧缓存无角色信息时自动重登。- 纯 UI 清理（同日）：删除不再使用的兼容/回落代码——
+  `core/step_mode.py`（HP_*_MODE 开关）、`core/office_files.py`、`pages/audit_draft.py`、
+  `scripts/online_smoke.py`、`api/{approval_api,argument_api,audit_report,demand_review_api,
+  jjjc_api,method_api,professor_mock,survey_api}.py`；`api/document_api|hp_api|audit_api|
+  execution_api` 只保留结果核对工具用到的只读函数；`pages/survey_project.publish_now_by_api`、
+  `pages/survey_argument` 的“接口指定组长”分支、`local_draw_bridge.ensure_result_bindings`、
+  `config.professor_mock_base` 一并删除；`tests/flows/test_approval_api.py` 改名
+  `test_approval_todo.py`。历史章节提到的 HP_*_MODE / online_smoke 均已不存在。

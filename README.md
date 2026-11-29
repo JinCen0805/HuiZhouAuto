@@ -67,10 +67,11 @@ $env:HP_ALLOW_ONLINE_WRITES='1'
 切换后先跑一次**只读冒烟**，确认账号、页面和服务正常（不会创建业务数据）：
 
 ```powershell
-python scripts/online_smoke.py
+python scripts/env_check.py          # 环境/服务自检（只读）
+python -m pytest -q tests/smoke      # 页面冒烟（UI 登录 + 16 个页面渲染）
 ```
 
-预期结果：`PASS 40 / FAIL 0` 左右，所有账号登录、业务页面和 OnlyOffice 均正常。
+预期结果：env_check 各项 PASS、pytest smoke 全过。
 
 ## 5. 跑数流程
 

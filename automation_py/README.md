@@ -30,7 +30,8 @@ $env:HP_ENV='online'
 $env:HP_BASE_URL='http://172.16.29.215'
 $env:HP_ALLOW_ONLINE_WRITES='1'
 
-python scripts/online_smoke.py        # 只读冒烟
+python -m pytest -q tests/smoke      # 页面冒烟（只读，不创建业务数据）
+python scripts/env_check.py          # 环境自检（工具脚本，走只读接口）
 python scripts/run_full_chain.py --purchase-method 1 --project-name "医院院区安保服务外包采购项目"
 ```
 

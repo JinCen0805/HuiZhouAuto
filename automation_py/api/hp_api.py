@@ -1,4 +1,4 @@
-"""HP 采购主引擎常用接口（列表/详情/用户信息）。"""
+"""HP 采购主引擎只读接口（列表/详情/用户信息）——仅供线上预检/结果核对工具脚本使用。"""
 from __future__ import annotations
 
 
@@ -25,6 +25,7 @@ def get_purchase_request(session, request_code: str, department_id: str) -> dict
             return record
     return None
 
+
 def get_purchase_request_page(session, department_id: str, size: int = 100) -> list[dict]:
     """分页查询采购申请列表。"""
     resp = session.api(
@@ -36,15 +37,9 @@ def get_purchase_request_page(session, department_id: str, size: int = 100) -> l
         raise RuntimeError(f"查询采购申请列表失败：{resp.status_code} {str(body)[:200]}")
     return (body.get("data") or {}).get("records") or []
 
-def find_latest_request(session, department_id: str, prefix: str = "UI自动化-") -> dict | None:
-    """按项目名前缀查最近的采购申请（用于 --resume 续跑）。"""
-    records = get_purchase_request_page(session, department_id, size=100)
-    matches = [r for r in records if str(r.get("requestName") or "").startswith(prefix)]
-    return matches[0] if matches else None
-
 
 def find_request_by_name(session, department_id: str, name: str) -> dict | None:
-    """按项目名精确查最近的采购申请（用于保存草稿后兜底确认）。"""
+    """按项目名精确查最近的采购申请（预检工具判断名字是否被占用）。"""
     records = get_purchase_request_page(session, department_id, size=100)
     matches = [r for r in records if str(r.get("requestName") or "") == name]
     return matches[0] if matches else None

@@ -140,16 +140,6 @@ class SurveyProjectPage:
         if msg:
             print(f"[S07] 发布提示：{msg}")
 
-    def publish_now_by_api(self, project_name: str) -> None:
-        """兜底：直接调用立即发布接口（当 UI 定时发布未生效时使用）。"""
-        from api.survey_api import SurveyApi
-
-        api = SurveyApi(self.session)
-        project = api.find_project(project_name)
-        if not project:
-            raise LookupError(f"调研项目不存在，无法发布：{project_name}")
-        api.push_one_by_id(project["uuid"])
-
     # ── 供应商侧：参与调研 / 提交响应 ─────────────────────────
     def open_participate(self, project_name: str):
         """供应商在列表点“参与调研”，返回 participate.html iframe。"""

@@ -81,12 +81,6 @@ class Config:
 
         return (urlparse(self.base_url).hostname or "127.0.0.1").lower()
 
-    def professor_mock_base(self) -> str:
-        value = self.env("HP_PROFESSOR_MOCK_BASE")
-        if value:
-            return value.rstrip("/")
-        return self.base_url + "/professor"
-
     def env(self, key: str, default: str | None = None) -> str | None:
         """优先进程环境变量，其次 .env.local。"""
         value = os.environ.get(key)

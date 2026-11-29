@@ -1,4 +1,4 @@
-"""采购执行申请接口（PE 侧）。"""
+"""采购执行申请只读接口（PE 侧）——仅供 verify_online_result 等结果核对工具脚本使用。"""
 from __future__ import annotations
 
 PE_PREFIX = "/ProcurementExecution/purchase/purchaseProject"
@@ -19,14 +19,6 @@ class ExecutionApi:
     def contact_list(self) -> list[dict]:
         body = self.session.api(f"{PE_PREFIX}/purchaseContactList").json() or {}
         return body.get("list") or body.get("data") or []
-
-    def commit_audit(self, project_uuid: str) -> str:
-        body = self.session.api(
-            f"{PE_PREFIX}/commitAudit", method="POST", data={"uuid": project_uuid}
-        ).json() or {}
-        if not body.get("success"):
-            raise RuntimeError(f"提交执行审批失败：{str(body)[:400]}")
-        return body.get("data") or ""
 
     def detail(self, project_uuid: str) -> dict:
         body = self.session.api(f"{PE_PREFIX}/detail?uuid={project_uuid}").json() or {}

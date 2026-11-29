@@ -23,29 +23,8 @@ RABBIT_CONTAINER = "hospital-local-stack-rabbitmq-1"
 RABBIT_API = "http://127.0.0.1:15672/api"
 VHOST = "/local-hospital-procurement"
 EXCHANGE = "integration.draw.exchange"
-RESULT_QUEUE = "hospital.draw.result.queue"
 
 _published: set[str] = set()
-
-
-def ensure_result_bindings() -> int:
-    """在 HP vhost 上补齐 professor 回传事件的队列绑定（本地栈 HP 侧未声明）。
-
-    HP 本地 profile 关闭了 Rabbit 容器自动启动，`hospital.draw.result.queue` 的
-    `draw.event.*` 绑定不会自动创建；professor 发布抽取进度/结果时会 NO_ROUTE 并回滚。
-    这里通过 RabbitMQ 管理 API 补 `draw.event.#` 绑定。
-    """
-    user, password = _rabbit_credentials()
-    url = (f"{RABBIT_API}/bindings/{quote(VHOST, safe='')}/e/{EXCHANGE}"
-           f"/q/{RESULT_QUEUE}")
-    body = {"routing_key": "draw.event.#", "arguments": {}}
-    resp = requests.post(url, json=body, auth=(user, password), timeout=15)
-    # 已存在时会返回 400/409，同样视为可用
-    if resp.status_code not in (200, 201, 204):
-        if "already exists" in (resp.text or "").lower():
-            return 0
-        raise RuntimeError(f"创建绑定失败：{resp.status_code} {resp.text[:300]}")
-    return 1
 
 
 def _docker_env(container: str, name: str) -> str:
