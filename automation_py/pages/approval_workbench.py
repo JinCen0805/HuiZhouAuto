@@ -131,11 +131,120 @@ class ApprovalWorkbenchPage:
 
     def complete(self, task_id: str, comment: str, bid_evaluation_form: str = "",
                  handler_user_id: str = "") -> str:
-        """办理一条待办：定位行 → 办理 → 通过（按需选评标方式/经办人）→ 提交。返回提示文案。"""
+        """办理一条待办（按 taskId）：定位行 → 办理 → 通过（按需选评标方式/经办人）→ 提交。"""
         index = self.row_index_of(task_id)
         dialog = self.open_dialog(index)
         self.fill_dialog(dialog, comment, bid_evaluation_form=bid_evaluation_form,
                          handler_user_id=handler_user_id)
+        msg = self.submit_dialog(dialog)
+        browser_helpers.close_all_layers(self.page)
+        return msg
+
+    # ── 纯 UI 定位：按行内容找待办（不需要 taskId）────────────
+    def todo_rows(self) -> list[dict]:
+        """读待办列表当前页行（申请编号/名称/流程名称/任务名称/子包编号/data-index）。"""
+        return self.todo.evaluate(
+            """() => Array.from(document.querySelectorAll('.layui-table-main tbody tr[data-index]'))
+                .map(tr => {
+                    const get = (f) => {
+                        const td = tr.querySelector(`td[data-field="${f}"]`);
+                        return td ? (td.innerText || '').trim() : '';
+                    };
+                    return {index: tr.getAttribute('data-index'),
+                            requestCode: get('purchaseRequestCode'),
+                            requestName: get('purchaseRequestName'),
+                            processName: get('processDefinitionName'),
+                            taskName: get('name'),
+                            sectionCode: get('purchaseSectionCode'),
+                            title: get('piName'),
+                            text: (tr.innerText || '').trim()};
+                }).filter(r => r.processName || r.taskName)"""
+        )
+
+    def find_todo_index(self, request_code: str = "", process_name: str = "",
+                        task_name: str = "", timeout_s: int = 60) -> int:
+        """按行内容找待办行（不靠接口 taskId）：申请编号精确 + 流程名称/任务名称包含。"""
+        deadline = time.time() + timeout_s
+        last: list[dict] = []
+        while True:
+            self.todo.locator("#searchBtn").click()
+            self.page.wait_for_timeout(1200)
+            for turn in range(3):
+                last = self.todo_rows()
+                for row in last:
+                    if request_code and request_code not in (row.get("requestCode") or ""):
+                        continue
+                    if process_name and process_name not in (row.get("processName") or ""):
+                        continue
+                    if task_name and task_name not in (row.get("taskName") or ""):
+                        continue
+                    index = int(row["index"])
+                    self.todo.locator(
+                        f'.layui-table-main tbody tr[data-index="{index}"]'
+                    ).wait_for(state="visible", timeout=READY_TIMEOUT_MS)
+                    return index
+                next_btn = self.todo.locator(".layui-laypage-next").first
+                if next_btn.count() == 0 or "layui-disabled" in (next_btn.get_attribute("class") or ""):
+                    break
+                next_btn.click()
+                self.page.wait_for_timeout(1200)
+            if time.time() >= deadline:
+                names = [f"{r.get('processName')}/{r.get('taskName')}"
+                         f"({r.get('requestCode') or '—'})" for r in last[:10]]
+                raise LookupError(
+                    f"待办列表未找到匹配行（申请编号={request_code!r} 流程={process_name!r} "
+                    f"任务={task_name!r}）；当前：{names}")
+            self.page.wait_for_timeout(1500)
+
+    @staticmethod
+    def _select_layui_option_by_text(frame, select_selector: str, keyword: str,
+                                     timeout_ms: int = 15000) -> None:
+        """Layui 重绘 select：按选项文本包含关键字选人（如“采购办经办人”）。"""
+        box = frame.locator(f"{select_selector} + .layui-form-select")
+        deadline = time.time() + timeout_ms / 1000
+        chosen = None
+        while time.time() < deadline:
+            box.locator(".layui-select-title").click()
+            dd = box.locator("dl dd[lay-value]")
+            for i in range(dd.count()):
+                text = (dd.nth(i).inner_text() or "").strip()
+                if keyword and keyword in text:
+                    chosen = dd.nth(i)
+                    break
+            if chosen is not None:
+                break
+            frame.wait_for_timeout(500)
+        if chosen is None:
+            raise LookupError(f"审批弹窗下拉里没有含 {keyword!r} 的选项")
+        chosen.click()
+
+    def complete_ui(self, request_code: str = "", process_name: str = "", task_name: str = "",
+                    comment: str = "", bid_evaluation_form: str = "",
+                    handler_keyword: str = "", handler_user_id: str = "") -> str:
+        """办理一条待办（纯 UI 定位）：按行内容找行 → 办理 → 通过 → 提交。"""
+        index = self.find_todo_index(request_code=request_code, process_name=process_name,
+                                     task_name=task_name)
+        dialog = self.open_dialog(index)
+        radio = 'input[name="auditResult"][value="1"]'
+        dialog.locator(f"{radio} + .layui-form-radio").first.click()
+        dialog.wait_for_function(
+            "(s) => { const el = document.querySelector(s); return !!el && el.checked; }",
+            arg=radio, timeout=5000,
+        )
+        if comment:
+            dialog.fill("#commentTextarea", comment)
+        if bid_evaluation_form:
+            row = dialog.locator("tr.bid-evaluation-form-row")
+            row.wait_for(state="visible", timeout=10000)
+            self._select_layui_option(dialog, "#bidEvaluationFormSelect", bid_evaluation_form)
+        if handler_keyword:
+            handler = dialog.locator("#handlerUserSelect")
+            handler.wait_for(state="attached", timeout=15000)
+            self._select_layui_option_by_text(dialog, "#handlerUserSelect", handler_keyword)
+        elif handler_user_id:
+            handler = dialog.locator("#handlerUserSelect")
+            handler.wait_for(state="attached", timeout=15000)
+            self._select_layui_option(dialog, "#handlerUserSelect", handler_user_id)
         msg = self.submit_dialog(dialog)
         browser_helpers.close_all_layers(self.page)
         return msg

@@ -1,38 +1,55 @@
-"""审批节点办理：默认走审批工作台 UI（待办 → 办理 → 通过 → 提交），``HP_APPROVAL_MODE=api`` 回落接口直调。
+"""审批节点办理（纯 UI）：审批工作台待办列表 → 办理 → 通过 → 提交。
 
-BT14 / BT6 / BT13 等所有审批节点共用；UI 路径按节点动态填写评标方式（BT6 采购办）与
-采购执行经办人（BT13 采购办），接口路径沿用 formProperties / vars 参数。
+调用方按“申请编号 + 流程名称 + 任务名称”定位待办行（页面可读字段），不依赖 list_todo 接口。
 """
 from __future__ import annotations
 
-from api.approval_api import APPROVAL_PREFIX, ApprovalApi
-from core.assert_helper import assert_true
-from core.step_mode import use_ui
+from flows import ui_state
+
+WORKBENCH_URL = "procurementWorkbench/index.html"
+_WB_PAGES: dict[int, object] = {}
+
+
+def _workbench(session):
+    """复用同一会话的审批工作台页（模块被切走/隐藏时自动重新打开）。"""
+    from pages.approval_workbench import ApprovalWorkbenchPage
+
+    page = _WB_PAGES.get(id(session))
+    if page is None or not ui_state._frame_alive(session, page, WORKBENCH_URL):
+        page = ApprovalWorkbenchPage(session)
+        _WB_PAGES[id(session)] = page
+    return page
+
+
+def todo_node(request_code: str = "", process_name: str = "", task_name: str = "") -> dict:
+    """待办定位参数（页面字段）：申请编号精确 + 流程名称/任务名称包含。"""
+    return {"request_code": request_code, "process_name": process_name, "task_name": task_name}
+
+
+def wait_todo(session, node: dict, timeout_s: int = 60) -> dict:
+    """等审批工作台出现该待办行（纯 UI），返回 node 供 approve_task 使用。"""
+    page = _workbench(session)
+    page.find_todo_index(request_code=node.get("request_code", ""),
+                         process_name=node.get("process_name", ""),
+                         task_name=node.get("task_name", ""),
+                         timeout_s=timeout_s)
+    return node
 
 
 def approve_task(session, task: dict, comment: str, *, extra_form: dict | None = None,
                  bid_evaluation_form: str = "", handler_user_id: str = "",
-                 ctx: dict | None = None) -> str:
-    """办理一条待办任务（通过）。返回提示文案。"""
-    if use_ui("APPROVAL", ctx):
-        from pages.approval_workbench import ApprovalWorkbenchPage
-
-        page = ApprovalWorkbenchPage(session)
-        msg = page.complete(task["id"], comment, bid_evaluation_form=bid_evaluation_form,
-                            handler_user_id=handler_user_id)
-        print(f"[审批] 工作台办理通过（UI）：{task.get('name')} → {msg}")
-        return msg
-
-    if handler_user_id:
-        # BT13 采购办主任：选采购执行经办人（接口口径与页面一致）
-        data = {
-            "taskId": task["id"],
-            "formProperties[auditResult]": "1",
-            "comment": comment,
-            "vars[purchaseExecutionHandlerUserId]": handler_user_id,
-        }
-        resp = session.api(f"{APPROVAL_PREFIX}/task/complete", method="POST", data=data).json() or {}
-        assert_true(bool(resp.get("success")), f"采购办主任选人失败：{str(resp)[:400]}")
-        return "办理成功"
-    ApprovalApi(session).complete(task["id"], "1", comment, extra_form)
-    return "办理成功"
+                 handler_keyword: str = "", ctx: dict | None = None) -> str:
+    """办理一条待办任务（通过）。task 为 wait_todo/todo_node 返回的定位参数。"""
+    page = _workbench(session)
+    msg = page.complete_ui(
+        request_code=task.get("request_code", ""),
+        process_name=task.get("process_name", ""),
+        task_name=task.get("task_name", ""),
+        comment=comment,
+        bid_evaluation_form=bid_evaluation_form,
+        handler_keyword=handler_keyword,
+        handler_user_id=handler_user_id,
+    )
+    print(f"[审批] 工作台办理通过（UI）：{task.get('process_name', '')} "
+          f"{task.get('task_name', '')} → {msg}")
+    return msg

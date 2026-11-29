@@ -1,6 +1,8 @@
 """调研论证管理页（S13）：指定组长 → 线下论证结果上传并提交。"""
 from __future__ import annotations
 
+import re
+
 from core import browser as browser_helpers
 from pages.common import click_row_event, find_row_by_text, wait_table_rows
 
@@ -35,6 +37,28 @@ class SurveyArgumentPage:
     def has_action(self, project_name: str, action_text: str) -> bool:
         row = self.find_row(project_name)
         return row.locator("button", has_text=action_text).count() > 0
+
+    def cell_text(self, project_name: str, field: str) -> str:
+        row = self.find_row(project_name)
+        cell = row.locator(f'td[data-field="{field}"] .layui-table-cell')
+        if cell.count() == 0:
+            return ""
+        return (cell.inner_text() or "").strip()
+
+    def extract_status_of(self, project_name: str) -> str:
+        """抽取状态列文案：已抽名单 / 待勾选专家 / 待手工联系 / 电话确认中 / 未抽取 …"""
+        return self.cell_text(project_name, "extractStatus")
+
+    def state_of(self, project_name: str) -> str:
+        return self.cell_text(project_name, "state")
+
+    def progress_of(self, project_name: str) -> tuple[int, int]:
+        """读“已抽/应抽”列（已确认数/应抽数）。"""
+        text = self.cell_text(project_name, "expertCount")
+        match = re.search(r"(\d+)\s*/\s*(\d+)", text or "")
+        if not match:
+            return 0, 0
+        return int(match.group(1)), int(match.group(2))
 
     # ── 指定组长 ─────────────────────────────────────────────
     def open_situation(self, project_name: str):

@@ -41,6 +41,10 @@ class ExecutionApplyPage:
         return (self.find_row(project_name).locator('td[data-field="state"] span').inner_text()
                 or "").strip()
 
+    def code_of(self, project_name: str) -> str:
+        cell = self.find_row(project_name).locator('td[data-field="projectCode"] .layui-table-cell')
+        return (cell.inner_text() or "").strip()
+
     def submit(self, project_name: str) -> str:
         """提交草稿进入审批；返回提交后状态文案（审批中）。"""
         self.search(project_name)

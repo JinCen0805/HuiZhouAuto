@@ -52,6 +52,14 @@ class SurveyProjectPage:
     def find_row(self, project_name: str):
         return find_row_by_text(self.frame, project_name)
 
+    def state_of(self, project_name: str) -> str:
+        """读列表“状态”列文案（state 字段，供应商角色下显示参与情况）。"""
+        row = self.find_row(project_name)
+        cell = row.locator('td[data-field="state"] .layui-table-cell')
+        if cell.count() == 0:
+            return ""
+        return (cell.inner_text() or "").strip()
+
     def has_action(self, project_name: str, action_text: str) -> bool:
         row = self.find_row(project_name)
         return row.locator("button", has_text=action_text).count() > 0
@@ -62,8 +70,8 @@ class SurveyProjectPage:
         return browser_helpers.get_frame(self.page, EDIT_URL_PATTERN)
 
     def fill_edit(self, edit_frame, indicators: list[tuple[str, str, str]] | None = None,
-                  end_minutes: float = 7 * 24 * 60) -> None:
-        """填写调研信息：联系电话/起止时间/概况 + 三类评审指标各至少一条。"""
+                  end_minutes: float = 7 * 24 * 60) -> tuple[str, str]:
+        """填写调研信息：联系电话/起止时间/概况 + 三类评审指标各至少一条；返回 (start, end)。"""
         start, end = survey_time_window(end_minutes=end_minutes)
         edit_frame.locator("[idname='handlerPhone']").wait_for(state="visible", timeout=15000)
         edit_frame.fill("[idname='handlerPhone']", "13800138000")
@@ -87,6 +95,7 @@ class SurveyProjectPage:
             pane.locator(".idx-name").last.fill(name)
             pane.locator(".idx-rule").last.fill(rule)
         edit_frame.wait_for_timeout(300)
+        return start, end
 
     def save_edit(self) -> None:
         save_button = self.page.locator(".layui-layer-btn a", has_text="保存").last

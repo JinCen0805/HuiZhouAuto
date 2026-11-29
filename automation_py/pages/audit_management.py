@@ -146,8 +146,9 @@ class AuditManagementPage:
         self.search(project_name)
         return self.status_of(project_name)
 
-    def push_audit(self, project_name: str, auditor_user_id: str = "") -> str:
-        """主任【推送审计】→ 选审计员（单选，可按 userId 指定）→ 确定。"""
+    def push_audit(self, project_name: str, auditor_user_id: str = "",
+                   auditor_keyword: str = "") -> str:
+        """主任【推送审计】→ 选审计员（可按 userId 或候选文案关键字）→ 确定。"""
         self.search(project_name)
         row = self.find_row(project_name)
         blocked = row.locator('[lay-event="blockedPush"]')
@@ -162,13 +163,25 @@ class AuditManagementPage:
             self.page.wait_for_timeout(300)
         if radios.count() == 0:
             raise AssertionError("推送审计弹窗没有审计员候选")
-        # 候选卡片可能位于弹层滚动区外，用原生 click 触发；按 userId 精确选人（默认第一个）
+        # 候选卡片可能位于弹层滚动区外，用原生 click 触发；可按 userId 或卡片文案精确选人
         chosen = radios
         if auditor_user_id:
             by_value = picker.locator(f'input[name="auditPushAuditor"][value="{auditor_user_id}"]')
             if by_value.count() == 0:
                 raise AssertionError(f"推送审计弹窗没有审计员 {auditor_user_id}")
             chosen = by_value
+        elif auditor_keyword:
+            options = picker.evaluate(
+                """(kw) => Array.from(document.querySelectorAll(
+                        '.layui-layer.audit-auditor-layer input[name="auditPushAuditor"]'))
+                    .map((el, i) => ({i, value: el.value,
+                        text: ((el.closest('label, .auditor-card, .layui-form-radio, div') || {}).innerText || '')}))""",
+                auditor_keyword)
+            hit = next((o for o in options if auditor_keyword in (o.get("text") or "")), None)
+            if hit is None:
+                texts = [o.get("text") for o in options]
+                raise AssertionError(f"推送审计弹窗候选里没有 {auditor_keyword!r}：{texts}")
+            chosen = radios.nth(hit["i"])
         js_click(chosen)
         js_click(picker.locator(".layui-layer-btn0"))
         msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=15000)

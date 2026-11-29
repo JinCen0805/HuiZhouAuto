@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from core import browser as browser_helpers
-from pages.common import click_row_event, find_row_by_text, wait_table_rows
+from pages.common import click_row_event, find_row_by_text, js_click, wait_table_rows
 
 MODULE_URL = "/HospitalProcurement/view/procurementApply/list.html"
 MENU_ID = "0000006000001"
@@ -15,9 +15,9 @@ class ProcurementApplyPage:
         self.frame = session.open_module(MODULE_URL, "采购申请管理", MENU_ID)
         browser_helpers.close_all_layers(self.page)
         self._close_stale_edit_layer()
-        # 默认“发起采购申请”页签，等待可发起的预算计划按钮出现
-        self.frame.locator("button[lay-event='singleLaunch']").first.wait_for(
-            state="visible", timeout=20000
+        # 页签可能停在上次的位置（发起/申请单管理），只等页签就绪；调用方按需切换
+        self.frame.locator(".layui-tab-title li[lay-id='launch']").first.wait_for(
+            state="attached", timeout=20000
         )
 
     # ── 发起采购申请 ─────────────────────────────────────────
@@ -216,10 +216,59 @@ class ProcurementApplyPage:
 
     # ── 申请单管理 / 确认 ───────────────────────────────────
     def open_applications_tab(self) -> None:
-        tab = self.frame.locator(".layui-tab-title li", has_text="申请单管理").first
-        tab.wait_for(state="visible", timeout=10000)
-        tab.click()
+        tab = self.frame.locator(".layui-tab-title li[lay-id='applications']").first
+        tab.wait_for(state="attached", timeout=10000)
+        if "layui-this" not in (tab.get_attribute("class") or ""):
+            js_click(tab)  # 原生 click：页签容器被外层隐藏时也能切换
+        self.frame.locator("#applicationTable + .layui-table-view").first.wait_for(
+            state="visible", timeout=15000)
         wait_table_rows(self.frame)
+
+    def open_launch_tab(self) -> None:
+        """切回“发起采购申请”页签（默认）。"""
+        tab = self.frame.locator(".layui-tab-title li[lay-id='launch']").first
+        tab.wait_for(state="attached", timeout=10000)
+        if "layui-this" in (tab.get_attribute("class") or ""):
+            return
+        js_click(tab)
+        self.frame.wait_for_timeout(800)
+
+    def search_applications(self, name: str = "", code: str = "") -> None:
+        """在“申请单管理”页签按名称/申请编号搜索（同名去重、状态读取、续跑定位）。"""
+        self.open_applications_tab()
+        name_field = self.frame.locator("#applicationSearchBar input[idName='requestName']")
+        code_field = self.frame.locator("#applicationSearchBar input[idName='requestCode']")
+        name_field.wait_for(state="visible", timeout=10000)
+        name_field.fill(name or "")
+        if code_field.count() > 0:
+            code_field.fill(code or "")
+        self.frame.click("#applicationSearchBtn")
+        self.frame.wait_for_timeout(1200)
+
+    def application_rows(self) -> list[dict]:
+        """读申请单管理当前页行（申请编号/名称/状态）。"""
+        return self.frame.evaluate(
+            """() => Array.from(document.querySelectorAll(
+                    '#applicationTable + .layui-table-view .layui-table-main tbody tr[data-index]'))
+                .map(tr => {
+                    const get = (f) => {
+                        const td = tr.querySelector(`td[data-field="${f}"]`);
+                        return td ? (td.innerText || '').trim() : '';
+                    };
+                    return {requestCode: get('requestCode'), requestName: get('requestName'),
+                            status: get('status'), text: (tr.innerText || '').trim()};
+                }).filter(r => r.requestName)"""
+        )
+
+    def has_application(self, name: str) -> bool:
+        return any(row.get("requestName") == name for row in self.application_rows())
+
+    def application_status(self, name: str) -> str:
+        for row in self.application_rows():
+            if row.get("requestName") == name:
+                return row.get("status") or ""
+        body = self.frame.locator("body").inner_text(timeout=5000)
+        raise LookupError(f"申请单管理未找到 {name!r}；页面文本：{body[:300]!r}")
 
     def find_application_row(self, project_name: str):
         return find_row_by_text(self.frame, project_name)

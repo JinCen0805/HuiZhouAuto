@@ -43,6 +43,18 @@ class PackageManagementPage:
         editor_frame.locator(".layui-layer-btn a", has_text="保存").last.click()
         editor_frame.wait_for_timeout(2500)
 
+    def subpackage_status(self, request_name: str) -> str:
+        """读分包管理列表“是否分包”列文案（是/否）。"""
+        cell = self.frame.locator(
+            'td[data-field="requestName"] .layui-table-cell',
+            has_text=request_name,
+        ).first
+        row = cell.locator("xpath=ancestor::tr")
+        status_cell = row.locator('td[data-field="subpackageStatus"] .layui-table-cell')
+        if status_cell.count() == 0:
+            return ""
+        return (status_cell.inner_text() or "").strip()
+
     def editor_contains(self, editor_frame, text: str) -> bool:
         try:
             editor_frame.locator("body", has_text=text).wait_for(timeout=5000)

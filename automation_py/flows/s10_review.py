@@ -1,12 +1,11 @@
-"""S10 资格性审查：干事逐家通过 → 提交主任 → 主任一键通过 → 提交结论（state=4）。"""
+"""S10 资格性审查：干事逐家通过 → 提交主任 → 主任一键通过 → 提交结论（纯 UI 状态判定）。"""
 from __future__ import annotations
 
 import time
 from datetime import datetime
 
-from api.survey_api import SurveyApi
 from core.assert_helper import assert_true
-from flows.common import wait_until
+from flows import ui_state
 from pages.survey_result import SurveyResultPage
 
 
@@ -26,9 +25,7 @@ def wait_survey_deadline(ctx: dict, timeout_s: int = 240) -> None:
 
 
 def s10_review(applicant_session, director_session, ctx: dict) -> dict:
-    """完成资格性审查，断言调研项目 state 从 2 进入 4（待论证）。"""
-    api = SurveyApi(applicant_session)
-
+    """完成资格性审查，页面状态 调研中 → 待部门主任审批 → 待完善论证信息。"""
     # 0) 征集截止后才能审核
     wait_survey_deadline(ctx)
 
@@ -42,14 +39,10 @@ def s10_review(applicant_session, director_session, ctx: dict) -> dict:
 
     # 2) 提交主任审批
     handler_page.submit_to_director("zhaoliu")
-    wait_until(
-        lambda: (lambda p: p if p and int(p.get("state") or 0) == 10 else None)(
-            api.find_project(ctx["project_name"])
-        ),
-        timeout_s=20,
-        message="提交主任审批后状态未进入 10 待部门主任审批",
-    )
-    print("[S10] 已提交主任审批，state=10")
+    ui_state.wait_survey_state(
+        applicant_session, ctx["project_name"], (ui_state.SV_WAIT_DIRECTOR,),
+        timeout_s=30, src="S10 提交主任审批后")
+    print("[S10] 已提交主任审批，列表状态=待部门主任审批")
 
     # 3) 主任一键通过 + 提交结论
     director_page = SurveyResultPage(director_session)
@@ -58,14 +51,10 @@ def s10_review(applicant_session, director_session, ctx: dict) -> dict:
     director_page.director_pass_all(detail)
     director_page.director_finish(detail)
 
-    project = wait_until(
-        lambda: (lambda p: p if p and int(p.get("state") or 0) == 4 else None)(
-            api.find_project(ctx["project_name"])
-        ),
-        timeout_s=25,
-        message="主任提交评审结论后状态未进入 4 待完善论证信息",
-    )
-    print(f"[S10] 资格性审查完成，state={project.get('state')} OK")
+    ui_state.wait_survey_state(
+        applicant_session, ctx["project_name"], (ui_state.SV_WAIT_INFO,),
+        timeout_s=40, src="S10 主任提交评审结论后")
+    print(f"[S10] 资格性审查完成，列表状态={ui_state.SV_WAIT_INFO} OK")
     ctx["reviewed"] = True
 
     # 清理评审详情弹窗，避免遮挡后续页面
@@ -74,3 +63,4 @@ def s10_review(applicant_session, director_session, ctx: dict) -> dict:
     browser_helpers.close_all_layers(applicant_session.page)
     browser_helpers.close_all_layers(director_session.page)
     return ctx
+

@@ -15,25 +15,27 @@ class _FakeSession:
 
 
 def test_resume_mapping_by_status(monkeypatch):
-    for status, expected in (
-        (22, "S04"), (8, "S05"), (7, "S06"), (4, "S10"),
-        (15, "S15"), (20, "S17"), (19, "S18"), (18, "S18"),
-        (10, "S19"), (11, "S20"), (9, "DONE"),
+    for status_text, expected in (
+        ("待分配监督员", "S04"), ("待分包", "S05"), ("待调研", "S06"),
+        ("待编制采购需求文件", "S15"), ("审计通过待二次确认", "S17"),
+        ("待审查与方式分配", "S18"), ("采购需求审查中", "S18"),
+        ("待分配采购方式", "S19"), ("待发起采购执行", "S20"),
+        ("采购中", "DONE"),
     ):
-        monkeypatch.setattr(orchestrator, "get_purchase_request",
-                            lambda *a, _s=status, **k: {"status": _s})
+        monkeypatch.setattr(orchestrator.ui_state, "find_request",
+                            lambda *a, _s=status_text, **k: {"status": _s})
         step, resolved = orchestrator.resolve_resume(
-            _FakeSession(), "dept", request_code="X")
-        assert step == expected, f"status={status} 应续跑到 {expected}，实际 {step}"
-        assert resolved == status
+            _FakeSession(), request_code="X")
+        assert step == expected, f"状态={status_text} 应续跑到 {expected}，实际 {step}"
+        assert resolved == status_text
 
 
 def test_resume_unknown_status_starts_from_s01(monkeypatch):
-    monkeypatch.setattr(orchestrator, "get_purchase_request",
-                        lambda *a, **k: {"status": 0})
-    step, status = orchestrator.resolve_resume(_FakeSession(), "dept", request_code="X")
+    monkeypatch.setattr(orchestrator.ui_state, "find_request",
+                        lambda *a, **k: {"status": "已取消/作废"})
+    step, status = orchestrator.resolve_resume(_FakeSession(), request_code="X")
     assert step == "S01"
-    assert status == 0
+    assert status == "已取消/作废"
 
 
 def test_run_chain_success_and_report(monkeypatch, tmp_path):
@@ -43,18 +45,18 @@ def test_run_chain_success_and_report(monkeypatch, tmp_path):
         orchestrator.Step("S02", "后续步骤", lambda ctx: calls.append("S02")),
     ]
     monkeypatch.setattr(orchestrator, "build_steps", lambda sessions: fake_steps)
-    monkeypatch.setattr(orchestrator, "get_purchase_request",
-                        lambda *a, **k: {"status": 9})
+    monkeypatch.setattr(orchestrator.ui_state, "request_status",
+                        lambda *a, **k: "采购中")
     monkeypatch.setattr(orchestrator.Reporter, "__init__",
                         lambda self, run_id=None: _init_reporter(self, tmp_path))
 
     result = orchestrator.run_chain(
         {"applicant": _FakeSession()},
-        ctx={"department_id": "dept", "request_code": "X"},
+        ctx={"project_name": "UI自动化-test-全链", "request_code": "X"},
         run_id="UI自动化-test", start_from="S01", retries=0,
     )
     assert result.status == "success"
-    assert result.final_status == 9
+    assert result.final_status == "采购中"
     assert calls == ["S01", "S02"]
     payload = json.loads(Path(result.report_json).read_text(encoding="utf-8"))
     assert payload["status"] == "success"

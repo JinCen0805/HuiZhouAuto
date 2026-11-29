@@ -45,13 +45,15 @@
 
 - 15 个角色会话、多平台（采购交易系统 / 纪检监察平台）；
 - 页面操作以 `changeView` 打开模块、iframe 定位，弹窗/遮罩统一清理；
-- 混合策略：业务操作以页面操作为主（S01~S14、S18~S20），接口用于取数/定位任务/状态回读与断言；
-  S15（需求书编制）、S16（审计）仍为接口直调，页面核心是 OnlyOffice 编辑器，详见 2026-11-29 节评估；
-- 审批通用办理（BT14/BT19/BT6/BT13），支持 formProperties/vars 扩展；
-- 专家抽取：默认全 UI（规划→勾选→拨号登记）+ 通知方式手工拨号登记；`HP_EXTRACT_MODE=api` 接口直调、
-  `HP_DIAL_MODE=AUTO` 或旧后端自动回落 mock 电话确认；本地需 MQ 桥接；
-- 审计报告：本地用 JWT 回调协议标记已保存（生产由 OnlyOffice 触发）；
-- 全链编排：状态→步骤映射续跑、失败重试、JSON/HTML 报告。
+- **纯 UI 架构（2026-11-29 起）**：登录、业务操作、状态断言、待办定位全部走页面；
+  `BrowserSession.api()` 已禁调（`api/` 仅留给 env_check / 线上预检 / 核对工具脚本）；
+- 登录：登录页填表（验证码 **ddddocr OCR**，失败换图重试）→ 选平台卡片/角色 → 进入 → 菜单就绪；
+  storageState + 落地 URL 缓存 47h；HP/纪检两平台同一套流程；
+- 状态断言：读各模块列表“状态”列文案（`flows/ui_state.py` 统一封装，模块 iframe 隐藏/切换后自动重开）；
+- 待办定位：审批工作台待办行按“申请编号 + 流程名称 + 任务名称”匹配，不依赖 taskId 接口；
+- 专家抽取：全 UI（规划→勾选→拨号登记），通知方式**手工拨号**（无 mock 回调）；本地需 MQ 桥接；
+- 审计报告/需求书：真实 OnlyOffice 在线编辑器保存（本地 OnlyOffice 18099）；
+- 全链编排：状态文案→步骤映射续跑、失败重试、JSON/HTML 报告。
 
 ## 本地环境适配（不属业务代码）
 
@@ -145,7 +147,7 @@
 ## 2026-11-29 接口步骤 UI 化（v2 分支）
 
 按“审批工作台 → S04 → S19/S18 → S20 → S15/S16 评估”的顺序把剩余接口直调步骤改为 UI 操作，
-保留接口回退（`HP_STEP_MODE=api` 或单步 `HP_<STEP>_MODE=api`，见 `docs/环境切换.md` §9）。
+（接口回退开关已在随后的“纯 UI 改造”中移除，见下一节）。
 
 - 新增页面对象：
   - `pages/approval_workbench.py`：审批工作台（三层 iframe：工作台 → 任务中心 → 待办列表；办理弹窗挂 top），
@@ -204,3 +206,37 @@
   1 委托 `HW-YWB-CG20260226`（292s）、2 比选 `FW-YWB-CG20260143`、3 竞争谈判 `FW-YWB-CG20260144`、
   4 唯一来源 `HW-YWB-CG20260227`、7 院内议价 `HW-YWB-CG20260228`（A7）、7 院内比价 `FW-YWB-CG20260145`（A7），
   全部 success / status=9。报告目录 `automation_py/reports/UI自动化-20261128-M{1,2,3,4,7Y,7B}-UI01/`（M2 为 UI03）。
+
+## 2026-11-29 纯 UI 改造（v2 分支）
+
+按“一个接口都不调”的要求，把自动化主链从“UI 操作 + 接口断言/定位”改为**纯 UI**：
+
+- 登录：BrowserSession.open() 改为登录页填表 + 选平台卡片/角色 + 点【进入】，验证码用
+  **ddddocr OCR**（识别为空/错误自动换图重试 ≤4 次）；成功后缓存 storageState + 落地 URL（47h）；
+  session.api() 改为抛错，防止链路内直调接口。
+- 状态断言：新增 lows/ui_state.py，统一读列表状态列文案（采购申请/调研项目），模块 iframe
+  被 changeView 隐藏或销毁时自动重开；各步骤状态判定全部改为页面文案。
+- 待办定位：pages/approval_workbench.py 增加按行内容定位（申请编号精确 + 流程名称/任务名称包含），
+  lows/approval_ui.py 改为 	odo_node/wait_todo/approve_task，不再依赖 list_todo 的 taskId。
+- S01/S04/S05：同名防重、监督员、分包确认、状态断言改为页面；
+- S06/S07/S10/S13：调研信息/公告/资格性审查/论证完成改为读调研项目列表状态；
+- S11：抽取条件从规划页候选 DOM 选（文本“（N人）”），勾选/拨号登记全页面，通知方式固定手工拨号；
+- S15/S16/S17/S18/S19/S20：编制、审计、需求审查、方式分配、执行申请全部改页面；S16 审计状态读
+  HP/纪检审计列表文案，推送审计按候选人卡片文案选“审计员甲”；
+- S19 增加“分配单管理页签是否已提交”的幂等判定（限定表格作用域，避免误判）；
+- S20 执行项目 A4→A6 改为每轮**重新搜索**列表轮询（表格数据是快照，原实现读不到刷新）；
+- 单元/冒烟测试同步改为纯 UI（	ests/unit/test_orchestrator.py、	est_s01_guard.py、
+  	ests/smoke/test_smoke.py）；seed_local_plan.py 改为同时写 udget_plan_read_model 且到期日
+  设为 1 天后，使种子计划排在可发起列表最前（本地计划耗尽时的恢复手段）。- 纯 UI 验证（本地，2026-11-29 下午）：
+  - 全链（方式 2，全新）：S01~S20 全绿，status=采购中；S15 20.9s、S16 43.9s（OnlyOffice 真保存）、
+    S19 28.7s、S20 41.3s；
+  - **六方式回归（纯 UI）** 均 0 次重试、OnlyOffice 保存成功、执行项目 A6 确认：
+    1 委托 `FW-YWB-CG20260167`（518s）、2 比选 `FW-YWB-CG20260168`（489s）、
+    3 竞争谈判 `FW-YWB-CG20260169`（485s）、4 唯一来源 `FW-YWB-CG20260170`（487s，纪要页面上传）、
+    7 议价 `FW-YWB-CG20260171`（490s）、7 比价 `FW-YWB-CG20260172`（485s），全部 success / 采购中；
+    报告目录 `automation_py/reports/UI自动化-20261129-M{1,2PURE03,3,4,7Y,7B}-PURE/`，
+    汇总 `reports/impact-verify-20261128/chain-summary-pureui.txt`；
+  - 全量 pytest：**49 passed / 3 skipped**（3 个为需显式开启的全链/MQ 桥接用例），
+    日志 `reports/impact-verify-20261128/pytest-pureui-final3.log`；
+  - 登录验证码 OCR 实测：ddddocr 单张 ~5ms，多角色账号（bailu/采购执行部门主任、sjbzr/审计部主任）
+    显式选角色均成功；缓存会话新增 `.role` sidecar，旧缓存无角色信息时自动重登。

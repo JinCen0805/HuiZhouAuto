@@ -109,6 +109,38 @@ class SurveyExtractPage:
         row.locator(".cond-count").fill(str(expert_count))
         return start, end
 
+    def choose_condition(self, frame, min_count: int = 3) -> dict:
+        """从规划页“抽取条件”候选中选一个可抽人数足够的科室（纯 UI，不调接口）。
+
+        候选由 departmentPicker 渲染：`.major-suggest-item[data-code][data-name]`，
+        文本形如“院长办公室（5人）”。返回 {"code","name","count"}。
+        """
+        row = frame.locator("#condBody .cond-row").first
+        search = row.locator(".cond-major-search")
+        search.click()
+        deadline = time.time() + 20
+        items: list[dict] = []
+        while time.time() < deadline:
+            items = frame.evaluate(
+                """() => Array.from(document.querySelectorAll('#condBody .cond-row .major-suggest-item'))
+                    .map(el => {
+                        const text = (el.innerText || '').trim();
+                        const m = text.match(/（(\\d+)人）/);
+                        return {code: el.getAttribute('data-code') || '',
+                                name: el.getAttribute('data-name') || '',
+                                count: m ? parseInt(m[1], 10) : 0};
+                    }).filter(i => i.code)""")
+            if items:
+                break
+            frame.wait_for_timeout(400)
+        usable = [i for i in items if i["count"] >= min_count]
+        if not usable:
+            counts = sorted((i["count"] for i in items), reverse=True)[:5]
+            raise AssertionError(f"规划页抽取条件里没有可抽人数≥{min_count}的科室；可见人数前五：{counts}")
+        chosen = max(usable, key=lambda i: (i["count"], i["name"]))
+        print(f"[S11] 科室条件：{chosen['name']}（可抽 {chosen['count']} 人）")
+        return chosen
+
     def _read_msg(self, frame) -> str:
         """读取浮层提示；弹窗 iframe 在请求成功后会被页面自己关闭，读不到就返回空串。"""
         try:

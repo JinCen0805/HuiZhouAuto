@@ -138,6 +138,26 @@ class ProcurementRequirementPage:
             self.page.wait_for_timeout(200)
         browser_helpers.close_all_layers(self.page)
 
+    def second_confirm(self, request_code: str) -> str:
+        """审计通过待二次确认：列表行【确认并推送主任】→ 确认 → 提示。"""
+        self.search(request_code)
+        row = self.find_row(request_code)
+        button = row.locator("button", has_text="确认并推送主任")
+        if button.count() == 0:
+            button = row.locator("button", has_text="推送主任审批")
+        if button.count() == 0:
+            text = row.inner_text()
+            raise AssertionError(f"行内没有“确认并推送主任”操作：{text[:200]!r}")
+        js_click(button)
+        kind, hint = confirm_or_msg(self.page, self.frame, timeout_ms=10000)
+        if kind == "msg":
+            raise AssertionError(f"二次确认被拦下：{hint}")
+        msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=8000)
+        if "推送" not in msg and "已提交" not in msg:
+            raise AssertionError(f"二次确认未成功：{msg or '无提示信息'}")
+        self.search(request_code)
+        return self.status_of(request_code)
+
     def edit_and_submit(self, request_code: str, government: bool) -> str:
         """编制（政采含实施计划）并推送主任审批；返回列表状态文案。"""
         editor = self.open_editor(request_code)

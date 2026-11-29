@@ -70,20 +70,39 @@ def open_hp(page, base_url: str, timeout_ms: int = 30000):
     return page
 
 
+def _frame_visible(frame) -> bool:
+    """iframe 元素当前是否可见（模块切走时 changeView 会把旧 iframe 隐藏而不是销毁）。"""
+    try:
+        return bool(frame.frame_element().evaluate(
+            "el => !!(el.offsetParent || el.getClientRects().length)"))
+    except Exception:  # noqa: BLE001 - detached/未挂载按不可见处理
+        return False
+
+
 def get_frame(page, url_pattern: str, timeout_ms: int = PAGE_READY_TIMEOUT_MS):
-    """按 URL 子串等待并返回目标 iframe。"""
+    """按 URL 子串等待并返回目标 iframe（优先返回当前可见的那个）。
+
+    HP 壳的 changeView 会保留其它模块（或同一 URL 用不同 nodeId 打开的）隐藏 iframe，
+    只按 URL 取第一个会拿到隐藏的旧页面，导致后续“元素不可见”超时。
+    """
     deadline = time.time() + timeout_ms / 1000
     pattern = url_pattern.split("?")[0]
     last_error: Exception | None = None
+    fallback = None
     while time.time() < deadline:
-        for frame in page.frames:
-            if pattern in frame.url:
+        candidates = [f for f in page.frames if pattern in f.url]
+        for frame in candidates:
+            if _frame_visible(frame):
                 try:
                     frame.wait_for_load_state("domcontentloaded", timeout=5000)
                 except Exception as exc:  # noqa: BLE001
                     last_error = exc
                 return frame
+        if candidates and fallback is None:
+            fallback = candidates[0]
         page.wait_for_timeout(200)
+    if fallback is not None:
+        return fallback  # 兜底：确实没有可见实例时仍返回已存在的 frame
     raise TimeoutError(f"未找到 iframe：{url_pattern}；当前 frames="
                        f"{[f.url for f in page.frames]}") from last_error
 

@@ -19,11 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from api.hp_api import find_latest_request, get_user_info  # noqa: E402
 from core import browser as browser_helpers  # noqa: E402
 from core.config import Config  # noqa: E402
 from core.reporter import new_run_id  # noqa: E402
 from core.session import BrowserSession  # noqa: E402
+from flows import ui_state  # noqa: E402
 from flows.orchestrator import run_chain  # noqa: E402
 
 from core.env_profile import accounts as _env_accounts
@@ -107,12 +107,9 @@ def main() -> int:
                 session.open()
                 sessions[key] = session
 
-            info = get_user_info(sessions["applicant"])
-            department_id = info["organizationId"]
             ctx = {
                 "run_id": run_id,
                 "project_name": args.project_name or f"{run_id}-全链",
-                "department_id": department_id,
                 "survey_end_minutes": 1.5,
                 "execution_handler": args.handler or "采购办经办人",
                 "plan_count": max(1, int(args.plan_count or 1)),
@@ -131,16 +128,13 @@ def main() -> int:
             if args.request_code:
                 ctx["request_code"] = args.request_code
             if args.resume:
-                record = find_latest_request(
-                    sessions["applicant"], department_id,
-                    prefix="UI自动化-",
-                )
+                record = ui_state.find_request(sessions["applicant"], name_prefix="UI自动化-")
                 if record is None:
                     print("[CLI] 未找到可续跑的 UI自动化-* 申请，改为全新全链")
                 else:
-                    ctx["request_code"] = record["requestCode"]
-                    ctx["project_name"] = record["requestName"]
-                    print(f"[CLI] 续跑申请：{record['requestCode']} {record['requestName']}")
+                    ctx["request_code"] = record.get("requestCode", "")
+                    ctx["project_name"] = record.get("requestName", "")
+                    print(f"[CLI] 续跑申请：{record.get('requestCode')} {record.get('requestName')}")
 
             result = run_chain(
                 sessions, ctx=ctx, run_id=run_id,

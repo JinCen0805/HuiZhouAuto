@@ -68,9 +68,31 @@ class ProcurementMethodPage:
         frame.locator(f"{select_selector} + .layui-form-select .layui-select-title").wait_for(
             state="visible", timeout=10000)
 
+    def _open_tab(self, lay_id: str) -> None:
+        tab = self.frame.locator(f".method-tabs li[lay-id='{lay_id}']").first
+        tab.wait_for(state="visible", timeout=READY_TIMEOUT_MS)
+        tab.click()
+        self.frame.wait_for_timeout(1200)
+
+    def is_assigned(self, request_code: str) -> bool:
+        """是否已提交（出现在“分配单管理”页签）→ 重试/续跑时跳过提交。"""
+        self._open_tab("record")
+        self.frame.locator('#recordSearchForm input[idName="requestCode"]').fill(request_code)
+        self.frame.locator("#recordSearchBtn").click()
+        self.frame.wait_for_timeout(1200)
+        # 必须限定在分配单管理表格内：待分配表格也有 requestCode 列，全局扫描会误判
+        grid = "#recordTable + .layui-table-view"
+        cell = self.frame.locator(f'{grid} .layui-table-main td[data-field="requestCode"] '
+                                  f'.layui-table-cell', has_text=request_code)
+        for i in range(cell.count()):
+            if (cell.nth(i).inner_text() or "").strip() == request_code:
+                return True
+        return False
+
     def assign(self, request_code: str, category: str, method: str, basis: str,
                in_hospital_price_type: str = "", attachment_path: str = "") -> str:
         """分配采购方式并推送主任审批；返回成功提示文案。"""
+        self._open_tab("candidate")
         self.search(request_code)
         row = self.find_row(request_code)
         index = row.get_attribute("data-index")

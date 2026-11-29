@@ -57,8 +57,12 @@ class JjjcPurchaseAuditPage:
             f'{GRID} .layui-table-fixed-r tbody tr[data-index="{index}"] [lay-event="{event}"]')
         return fixed.first if fixed.count() > 0 else row.locator(f'[lay-event="{event}"]').first
 
-    def review(self, project_name: str, reserve_amounts: list[dict], opinion: str) -> str:
-        """审理：选/编辑审计报告 → 保存报告 → 填审计建议数量单价与意见 → 提交主任审批。"""
+    def review(self, project_name: str, opinion: str) -> str:
+        """审理：选/编辑审计报告 → 保存报告 → 填审计意见 → 提交主任审批。
+
+        审计建议数量/单价由页面按后端数据预填（缺省回落报审值），自动化不改动输入框；
+        以 #subpackageAmountTotal 出现数字合计作为预填完整信号。
+        """
         self.search(project_name)
         js_click(self._row_action(project_name, "review"))
         review = browser_helpers.get_frame(self.page, REVIEW_URL_PATTERN, timeout_ms=30000)
@@ -103,21 +107,10 @@ class JjjcPurchaseAuditPage:
         else:
             raise AssertionError("审计报告保存后仍未显示已保存")
 
-        # 审计建议数量/单价：按 reserveProjectId 填入
-        amounts = {str(a.get("reserveProjectId")): a for a in reserve_amounts}
-        rows = review.locator("#subpackages tr[data-reserve-row='1']")
-        for i in range(rows.count()):
-            row = rows.nth(i)
-            rid = str(row.get_attribute("data-reserve-project-id") or "")
-            amount = amounts.get(rid)
-            if not amount:
-                continue
-            qty = amount.get("auditQuantity")
-            price = amount.get("auditUnitPrice")
-            if qty is not None:
-                row.locator(".reserve-qty-input").fill(str(qty))
-            if price is not None:
-                row.locator(".reserve-price-input").fill(str(price))
+        # 审计建议金额合计有数字 → 页面已预填完整（不修改数量/单价）
+        total_text = review.locator("#subpackageAmountTotal").inner_text() or ""
+        if "请完整填写" in total_text:
+            raise AssertionError(f"审计建议数量/单价预填不完整：{total_text.strip()[:120]}")
         review.fill("#auditOpinion", opinion)
 
         js_click(review.locator("#saveBtn"))

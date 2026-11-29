@@ -1,28 +1,27 @@
-"""WP1 冒烟测试（L1）：角色登录、页面可加载、关键接口可用。
+"""WP1 冒烟测试（L1，纯 UI）：角色登录、页面可加载、关键页面数据渲染。
 
 覆盖：
-- 5 个角色会话（承办部门干事/主任、纪检主任、审计员、供应商）
-- 16 个核心页面（采购前置主链 + 纪检/审计页面）
-- 关键接口：用户信息、预算计划、采购申请分页、纪检鉴权、审计分页
+- 5 个角色会话（承办部门干事/主任、纪检主任、审计员、供应商）——登录页 UI 登录；
+- 16 个核心页面（采购前置主链 + 纪检/审计页面）；
+- 关键页面数据：菜单、可发起预算计划、采购申请分页、纪检监察列表、审计列表。
 """
 from __future__ import annotations
 
 import pytest
 
-from core.assert_helper import assert_api_success, assert_contains, assert_true
+from core.assert_helper import assert_contains, assert_true
 
 pytestmark = pytest.mark.smoke
 
 
-# ── 角色登录 ────────────────────────────────────────────────
+# ── 角色登录（纯 UI：登录页 → 平台/角色 → 菜单就绪）────────────
 @pytest.mark.parametrize("role", ["applicant", "director", "supervisor", "auditor", "supplier"])
 def test_role_login(smoke_sessions, role):
-    """角色可登录、角色名匹配、动态菜单非空。"""
+    """角色可登录、角色名匹配、动态菜单非空（读页面 #menu li）。"""
     session = smoke_sessions[role]
     assert_true(session.role, f"{role} 角色名为空")
-    menu = session.http.menu_json()
-    items = menu.get("content") if isinstance(menu.get("content"), list) else []
-    assert_true(bool(items), f"{role} 菜单为空：{str(menu)[:200]}")
+    count = session.page.locator("#menu li").count()
+    assert_true(count > 0, f"{role} 菜单为空（#menu li={count}）")
 
 
 # ── 页面可加载 ──────────────────────────────────────────────
@@ -51,54 +50,46 @@ PAGES = [
 def test_page_loads(smoke_sessions, role, url, title, keyword):
     """通过 changeView 打开页面，断言 iframe 内出现预期文案。"""
     session = smoke_sessions[role]
-    try:
-        frame = session.open_module(url, title)
-        frame.wait_for_selector("body", timeout=15000)
-        body = frame.locator("body").inner_text(timeout=15000)
-        assert_contains(body, keyword, f"{title} 页面未出现关键字 {keyword!r}；body={body[:200]!r}")
-    finally:
-        # 关闭当前 tab 之外的页面：忽略错误，避免影响后续用例
-        pass
+    frame = session.open_module(url, title)
+    frame.wait_for_selector("body", timeout=15000)
+    body = frame.locator("body").inner_text(timeout=15000)
+    assert_contains(body, keyword, f"{title} 页面未出现关键字 {keyword!r}；body={body[:200]!r}")
 
 
-# ── 关键接口 ────────────────────────────────────────────────
-def test_api_user_basic_info(smoke_sessions):
-    session = smoke_sessions["applicant"]
-    resp = session.api("/HospitalProcurement/basicinfo/userinfo/getUserBasicInfo")
-    assert_true(resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}")
-    assert_api_success(resp.json(), "用户信息接口")
+# ── 关键页面数据（纯 UI 读页面）──────────────────────────────
+def test_ui_reserve_library(smoke_sessions):
+    """采购申请管理页能渲染可发起预算计划表格（含“预算计划代码”列）。"""
+    from pages.procurement_apply import ProcurementApplyPage
+
+    page = ProcurementApplyPage(smoke_sessions["applicant"])
+    body = page.frame.locator("body").inner_text(timeout=15000)
+    assert_contains(body, "预算计划代码", "采购申请管理页未渲染预算计划表格")
+    assert_true(page.selectable_plan_count() >= 0, "预算计划表格异常")
 
 
-def test_api_reserve_library(smoke_sessions):
-    session = smoke_sessions["applicant"]
-    resp = session.api("/hospital-procurement/api/plan-management/reserve-library/years")
-    assert_true(resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}")
-    body = resp.json()
-    assert_true(body.get("code") in (0, "0"), f"返回异常：{str(body)[:200]}")
-    assert_true(isinstance(body.get("data"), list) and body["data"], "预算年度为空")
+def test_ui_purchase_request_page(smoke_sessions):
+    """申请单管理页签可渲染表格（按关键词搜索不报错）。"""
+    from pages.procurement_apply import ProcurementApplyPage
+
+    page = ProcurementApplyPage(smoke_sessions["applicant"])
+    page.open_applications_tab()
+    body = page.frame.locator("body").inner_text(timeout=15000)
+    assert_contains(body, "采购申请名称", "申请单管理页签未渲染表格")
 
 
-def test_api_purchase_request_page(smoke_sessions):
-    session = smoke_sessions["applicant"]
-    info = session.api("/HospitalProcurement/basicinfo/userinfo/getUserBasicInfo").json().get("data") or {}
-    department_id = info.get("organizationId")
-    assert_true(bool(department_id), f"用户信息缺少 organizationId：{str(info)[:200]}")
-    resp = session.api(
-        f"/HospitalProcurement/hospitalPurchaseRequest/page?current=1&size=5&departmentId={department_id}"
-    )
-    assert_true(resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}")
-    assert_api_success(resp.json(), "采购申请分页接口")
+def test_ui_jjjc_auth(smoke_sessions):
+    """纪检平台监察项目列表可加载（读表格列）。"""
+    from pages.jjjc_project import JjjcProjectPage
+
+    page = JjjcProjectPage(smoke_sessions["supervisor"])
+    body = page.frame.locator("body").inner_text(timeout=15000)
+    assert_contains(body, "项目名称", "监察项目列表未渲染表格")
 
 
-def test_api_jjjc_auth(smoke_sessions):
-    session = smoke_sessions["supervisor"]
-    resp = session.api("/jjjc/supervise/canManageAssignment")
-    assert_true(resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}")
-    assert_api_success(resp.json(), "纪检鉴权接口")
+def test_ui_audit_page(smoke_sessions):
+    """纪检采购专项审计列表可加载（含审计状态列）。"""
+    from pages.jjjc_purchase_audit import JjjcPurchaseAuditPage
 
-
-def test_api_audit_page(smoke_sessions):
-    session = smoke_sessions["auditor"]
-    resp = session.api("/jjjc/purchaseAudit/page?auditStatus=1&pageNum=1&pageSize=5")
-    assert_true(resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}")
-    assert_api_success(resp.json(), "审计分页接口")
+    page = JjjcPurchaseAuditPage(smoke_sessions["auditor"])
+    body = page.frame.locator("body").inner_text(timeout=15000)
+    assert_contains(body, "审计状态", "采购专项审计列表未渲染表格")

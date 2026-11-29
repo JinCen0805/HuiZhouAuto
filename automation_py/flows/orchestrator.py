@@ -8,8 +8,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from api.hp_api import find_latest_request, get_purchase_request
 from core.reporter import Reporter, new_run_id
+from flows import ui_state
 from flows.s01_apply import s01_apply
 from flows.s04_supervisor import s04_supervisor
 from flows.s05_package import s05_package
@@ -26,23 +26,23 @@ from flows.s18_review import s18_review
 from flows.s19_method import s19_method
 from flows.s20_execution import s20_execution
 
-# 采购申请状态 → 续跑起始步骤
+# 采购申请状态文案 → 续跑起始步骤（纯 UI：读采购申请列表状态列）
 STATUS_TO_STEP = {
-    22: "S04",
-    8: "S05",
-    7: "S06",
-    2: "S07",
-    4: "S10",
-    15: "S15",
-    16: "S15",
-    17: "S16",
+    "草稿": "S01",
+    "待分配监督员": "S04",
+    "待分包": "S05",
+    "待调研": "S06",
+    "已驳回待修改": "S07",
+    "待编制采购需求文件": "S15",
+    "编制文件审批中": "S15",
+    "待审计": "S16",
     # 新流程审计与编制并行，待审计时仍要先确保需求书已编制。
     # 各步骤内部会按当前状态跳过已完成动作。
-    20: "S17",
-    19: "S18",
-    18: "S18",
-    10: "S19",
-    11: "S20",
+    "审计通过待二次确认": "S17",
+    "待审查与方式分配": "S18",
+    "采购需求审查中": "S18",
+    "待分配采购方式": "S19",
+    "待发起采购执行": "S20",
 }
 
 @dataclass
@@ -108,21 +108,20 @@ def build_steps(sessions: dict) -> list[Step]:
     ]
 
 
-def resolve_resume(applicant_session, department_id: str, request_code: str = "",
-                   run_id: str = "") -> tuple[str, int | None]:
-    """根据申请单当前状态决定从哪一步续跑。返回 (step_id, status)。"""
-    record = None
+def resolve_resume(applicant_session, request_code: str = "",
+                   run_id: str = "") -> tuple[str, str | None]:
+    """根据申请单当前状态（页面文案）决定从哪一步续跑。返回 (step_id, status_text)。"""
+    row = None
     if request_code:
-        record = get_purchase_request(applicant_session, request_code, department_id)
-    if record is None and run_id:
-        record = find_latest_request(applicant_session, department_id, prefix=run_id)
-    if record is None:
+        row = ui_state.find_request(applicant_session, request_code=request_code)
+    if row is None and run_id:
+        row = ui_state.find_request(applicant_session, name_prefix=run_id)
+    if row is None:
         return "S01", None
-    status = int(record.get("status") or 0)
-    if status == 9:
-        return "DONE", status
-    step = STATUS_TO_STEP.get(status, "S01")
-    return step, status
+    status_text = str(row.get("status") or "")
+    if status_text == ui_state.REQ_PURCHASING:
+        return "DONE", status_text
+    return STATUS_TO_STEP.get(status_text, "S01"), status_text
 
 
 def run_chain(sessions: dict, ctx: dict | None = None, run_id: str = "",
@@ -139,7 +138,7 @@ def run_chain(sessions: dict, ctx: dict | None = None, run_id: str = "",
 
     if resume:
         resolved, status = resolve_resume(
-            sessions["applicant"], ctx["department_id"],
+            sessions["applicant"],
             request_code=ctx.get("request_code", ""), run_id=run_id)
         print(f"[ORCH] 续跑解析：当前状态={status}，从 {resolved} 开始")
         if resolved == "DONE":
@@ -185,11 +184,9 @@ def run_chain(sessions: dict, ctx: dict | None = None, run_id: str = "",
             break
 
     if not error and ctx.get("request_code"):
-        final_status = int((get_purchase_request(
-            sessions["applicant"], ctx["request_code"], ctx["department_id"]) or {}
-        ).get("status") or 0)
-        if final_status != 9:
-            error = f"全链结束但申请单状态为 {final_status}，期望 9"
+        final_status = ui_state.request_status(sessions["applicant"], ctx["project_name"])
+        if final_status != ui_state.REQ_PURCHASING:
+            error = f"全链结束但申请单状态为 {final_status}，期望 {ui_state.REQ_PURCHASING}"
 
     status = "success" if not error else "failed"
     reporter.stage("RESULT", "全链结果", status, final_status=final_status,

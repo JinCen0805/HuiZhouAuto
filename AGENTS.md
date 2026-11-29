@@ -6,7 +6,10 @@
 ## 1. 项目目标
 
 采购前置流程 UI 自动化：从采购申请一路推进到 **采购中（status=9）**，产出下游可测数据。
-技术栈：Python 3.12 + Playwright 1.65.2 + Pytest 9 + pytest-playwright + requests。
+**架构约定：纯 UI** —— 登录、业务操作、状态断言、待办定位全部通过页面完成，自动化主链
+**禁止直调业务接口**（`BrowserSession.api()` 会直接抛错）；`api/` 模块仅供 env_check / 线上
+预检 / 结果核对等只读工具脚本使用。技术栈：Python 3.12 + Playwright 1.65.2 + Pytest 9 +
+pytest-playwright + requests（工具脚本）+ ddddocr（登录验证码 OCR）。
 
 ## 2. 目录与边界
 

@@ -50,9 +50,9 @@ class JjjcProjectPage:
                 .locator('td[data-field="supervisionStatus"] .layui-table-cell')
                 .inner_text() or "").strip()
 
-    def assign_supervisor(self, project_name: str, supervisor_user_id: str,
+    def assign_supervisor(self, project_name: str, supervisor_user_id: str = "",
                           supervisor_name: str = "") -> str:
-        """行【分配监督员】→ 弹窗选监督员 → 全流程 → 确认分配；返回分配后状态文案。"""
+        """行【分配监督员】→ 弹窗选监督员（未指定时自动挑在岗监督员）→ 全流程 → 确认分配。"""
         status = self.status_of(project_name)
         if "监察中" in status or "检查中" in status:
             return status
@@ -77,13 +77,17 @@ class JjjcProjectPage:
         # 监督员：Layui 重绘 select，点渲染节点展开后按 userId 选 dd
         select = self.page.locator("#assignSupervisorSelect + .layui-form-select")
         select.locator(".layui-select-title").click()
-        option = select.locator(f'dl dd[lay-value="{supervisor_user_id}"]')
-        option.first.wait_for(state="visible", timeout=10000)
-        option.first.click()
-        self.page.wait_for_function(
-            "(id) => (document.querySelector('#assignSupervisorSelect') || {}).value === id",
-            arg=supervisor_user_id, timeout=5000,
-        )
+        dd = select.locator("dl dd[lay-value]")
+        dd.first.wait_for(state="visible", timeout=10000)
+        if supervisor_user_id:
+            target = select.locator(f'dl dd[lay-value="{supervisor_user_id}"]').first
+        else:
+            target, supervisor_name = self._choose_supervisor_dd(dd)
+        target.click()
+        chosen_id = self.page.locator("#assignSupervisorSelect").input_value() or ""
+        if not chosen_id:
+            raise AssertionError("未选中监督员")
+        print(f"[S04] 监督员：{supervisor_name or chosen_id}（{chosen_id}）")
 
         # 监督范围：唯一选项「全流程」默认已选；已选中时不要再点渲染节点（会取消选中）
         checked = self.page.locator("input[name='assignSupervisionScope']:checked")
@@ -107,3 +111,18 @@ class JjjcProjectPage:
         if "监察中" not in after and "检查中" not in after:
             raise AssertionError(f"分配后列表状态应为监察中，实际 {after!r}")
         return after
+
+    @staticmethod
+    def _choose_supervisor_dd(dd):
+        """从已展开的监督员下拉里挑一个在岗监督员（优先文本含“监督员”的人工监督员）。"""
+        options = []
+        for i in range(dd.count()):
+            value = dd.nth(i).get_attribute("lay-value") or ""
+            if not value:
+                continue
+            text = (dd.nth(i).inner_text() or "").strip()
+            options.append((i, value, text))
+        if not options:
+            raise LookupError("监督员下拉没有候选项")
+        preferred = next((o for o in options if "监督员" in o[2]), options[0])
+        return dd.nth(preferred[0]), preferred[2]

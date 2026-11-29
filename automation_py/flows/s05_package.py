@@ -1,8 +1,7 @@
-"""S05 项目分包：新增子包 → 保存 → 确认锁定 → 断言待调研 + 调研项目生成。"""
+"""S05 项目分包：新增子包 → 保存 → 确认锁定 → 断言待调研 + 调研项目生成（纯 UI）。"""
 from __future__ import annotations
 
-from api.hp_api import get_purchase_request
-from core.assert_helper import assert_status
+from flows import ui_state
 from flows.common import wait_until
 from pages.package_management import PackageManagementPage
 
@@ -47,15 +46,14 @@ def s05_package(session, ctx: dict) -> dict:
     print(f"[S05] 分包方案已确认锁定（弹窗：{where}）")
     page.close_editor()
 
-    record = wait_until(
-        lambda: (lambda r: r if r and str(r.get("status")) == "7"
-                 and int(r.get("subpackageStatus") or 0) == 1 else None)(
-            get_purchase_request(session, ctx["request_code"], ctx["department_id"])
-        ),
+    # 列表“是否分包”应变“是”，随后申请单状态进入待调研（两者都是页面可读信号）
+    wait_until(
+        lambda: page.subpackage_status(ctx["project_name"]) == "是",
         timeout_s=25,
-        message="分包确认后申请单未进入 待调研(7)/已分包",
+        message="分包确认后列表“是否分包”未变为是",
     )
-    assert_status(str(record.get("status")), "7", "S05 分包确认后状态应为 7 待调研")
+    ui_state.wait_request_status(
+        session, ctx["project_name"], (ui_state.REQ_SURVEYING,), timeout_s=30, src="S05 分包确认后")
 
     # 验证调研项目自动生成（列表页可见该申请单号）
     survey_frame = session.open_module(SURVEY_MODULE_URL, "调研项目管理", "0000001000001")

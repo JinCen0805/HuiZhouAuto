@@ -1,30 +1,22 @@
-"""S01 采购申请发起（计划内）：选预算计划 → 保存草稿 → 确认。"""
+"""S01 采购申请发起（计划内）：选预算计划 → 保存草稿 → 确认。纯 UI。"""
 from __future__ import annotations
 
-import time
-
-from api.hp_api import find_request_by_name, get_purchase_request, get_user_info
-from core.assert_helper import assert_status, assert_true
-from flows.common import wait_until
+from core.assert_helper import assert_true
+from flows import ui_state
 from pages.procurement_apply import ProcurementApplyPage
 
 
 def s01_apply(session, ctx: dict) -> dict:
-    """执行采购申请发起，写入 ctx：request_code / department_id / plan_text。"""
-    info = get_user_info(session)
-    ctx["department_id"] = info.get("organizationId")
-    assert_true(bool(ctx["department_id"]), f"用户信息缺少 organizationId：{str(info)[:200]}")
-
-    # 同名申请防重：已存在（含草稿）直接报错，避免重复建单；续跑用 --resume --request-code。
-    existing = find_request_by_name(session, ctx["department_id"], ctx["project_name"])
-    assert_true(
-        existing is None,
-        f"同名采购申请已存在：{existing.get('requestCode') if existing else ''}"
-        f"（status={existing.get('status') if existing else ''}），"
-        f"请换名字或用 --resume --request-code 续跑",
-    )
-
+    """执行采购申请发起，写入 ctx：request_code / plan_text。"""
     page = ProcurementApplyPage(session)
+
+    # 同名申请防重：申请单管理按名称搜索，已存在（含草稿）直接报错，避免重复建单
+    page.search_applications(ctx["project_name"])
+    if page.has_application(ctx["project_name"]):
+        raise AssertionError(
+            f"同名采购申请已存在：{ctx['project_name']!r}，请换名字或用 --resume --request-code 续跑")
+    page.open_launch_tab()
+
     assert_true(page.selectable_plan_count() > 0, "没有可发起的预算计划（非本部门/已引用？）")
     plan_count = int(ctx.get("plan_count") or 1)
     if plan_count > 1:
@@ -55,12 +47,10 @@ def s01_apply(session, ctx: dict) -> dict:
             "project_attribute": "1",
         })
         saved = page.save_draft()
-        if not saved:
-            draft = find_request_by_name(session, ctx["department_id"], ctx["project_name"])
-            if draft and int(draft.get("status") or 0) == 0:
-                saved = True
-                page._close_all_layers()
-                print("[S01] 草稿已落库（编辑弹窗未自动关闭，已按草稿确认）")
+        if not saved and _draft_exists(page, ctx["project_name"]):
+            saved = True
+            page._close_all_layers()
+            print("[S01] 草稿已落库（编辑弹窗未自动关闭，已按草稿确认）")
         assert_true(saved, f"组合发起（{plan_count} 个预算计划）保存草稿失败：{ctx['plan_text']}")
         print(f"[S01] 组合发起 {plan_count} 个预算计划：{ctx['plan_text'][:200]}")
     else:
@@ -95,12 +85,12 @@ def s01_apply(session, ctx: dict) -> dict:
                 saved = True
                 print(f"[S01] 选中预算计划：{ctx['plan_text'][:120]}")
                 break
-            draft = find_request_by_name(session, ctx["department_id"], ctx["project_name"])
-            if draft and int(draft.get("status") or 0) == 0:
+            if _draft_exists(page, ctx["project_name"]):
                 saved = True
                 page._close_all_layers()
                 print(f"[S01] 草稿已落库（编辑弹窗未自动关闭）：{ctx['plan_text'][:80]}")
                 break
+            page.open_launch_tab()
             print(f"[S01] 该预算计划不可用，尝试下一条：{ctx['plan_text'][:80]}")
         assert_true(saved, f"可发起预算计划均保存草稿失败（已尝试 {len(tried)} 条）")
     print(f"[S01] 草稿已保存：{ctx['project_name']}")
@@ -110,13 +100,18 @@ def s01_apply(session, ctx: dict) -> dict:
     print(f"[S01] 申请单号：{ctx['request_code']}")
 
     page.confirm_application(ctx["project_name"])
-    record = wait_until(
-        lambda: (lambda r: r if r and r.get("status") == 22 else None)(
-            get_purchase_request(session, ctx["request_code"], ctx["department_id"])
-        ),
-        timeout_s=20,
-        message="确认后申请单未进入 待分配监督员(22)",
-    )
-    assert_status(str(record.get("status")), "22", "S01 确认后状态应为 22 待分配监督员")
-    print("[S01] 状态=22 待分配监督员 OK")
+    ui_state.register_apply_page(session, page)
+    status = ui_state.wait_request_status(
+        session, ctx["project_name"], (ui_state.REQ_WAIT_SUPERVISOR,), timeout_s=40, src="S01 确认后")
+    print(f"[S01] 状态={ui_state.REQ_WAIT_SUPERVISOR} OK")
     return ctx
+
+
+def _draft_exists(page, project_name: str) -> bool:
+    """保存草稿后弹窗未关时：到申请单管理按名称确认草稿已落库（纯 UI 判定）。"""
+    try:
+        page.search_applications(project_name)
+        row = next((r for r in page.application_rows() if r.get("requestName") == project_name), None)
+        return bool(row and row.get("status") == "草稿")
+    except Exception:  # noqa: BLE001 - 判定失败按未保存处理
+        return False
