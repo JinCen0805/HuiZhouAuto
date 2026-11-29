@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from core import browser as browser_helpers
-from core.assert_helper import assert_true
 from flows.common import wait_until
 
 EXPERT_COUNT = 3
@@ -61,33 +60,49 @@ def s11_extract(session, ctx: dict) -> dict:
             print(f"[S11] 本地 MQ 桥接跳过：{exc}")
 
     # ── 2. 勾选专家（缺口 = 3 - 已确认人数）──
+    name = ctx["project_name"]
     need = max(0, EXPERT_COUNT - confirmed)
     expert_uuids: list[str] = []
     if need > 0:
-        if not any(PICK_URL in (f.url or "") for f in session.page.frames):
-            page.open_pick(ctx["project_name"])
-        pick_frame = browser_helpers.get_frame(session.page, PICK_URL)
-        expert_uuids = page.pick_experts(pick_frame, need)
-        session.page.wait_for_timeout(1000)  # 等列表按弹窗 end 回调刷新
-        print(f"[S11] 已勾选专家（UI 勾选页）：{expert_uuids}")
+        dial_ready = list_page.has_action(name, "拨号登记")
+        if dial_ready:
+            print("[S11] 列表已显示“拨号登记”（已勾选待登记），跳过勾选")
+        else:
+            if not any(PICK_URL in (f.url or "") for f in session.page.frames):
+                page.open_pick(name)
+            pick_frame = browser_helpers.get_frame(session.page, PICK_URL)
+            try:
+                expert_uuids = page.pick_experts(pick_frame, need)
+                session.page.wait_for_timeout(1000)  # 等列表按弹窗 end 回调刷新
+                print(f"[S11] 已勾选专家（UI 勾选页）：{expert_uuids}")
+            except AssertionError as exc:
+                # 重试场景：名单已勾选但未登记，候选被锁定 → 关掉勾选页改走拨号登记
+                browser_helpers.close_all_layers(session.page)
+                list_page.search(name)
+                if not list_page.has_action(name, "拨号登记"):
+                    raise
+                print(f"[S11] 勾选页无可勾候选（{str(exc)[:80]}），改走拨号登记")
     else:
         print("[S11] 已确认人数已满，跳过勾选")
 
     # ── 3. 手工拨号登记 ──
-    dial_frame = page.dial_frame_or_open(ctx["project_name"])
-    registered = page.register_all_agree(dial_frame)
-    page.close_dial(dial_frame)
+    try:
+        dial_frame = page.dial_frame_or_open(name)
+    except Exception as exc:  # noqa: BLE001 - 名单可能已被后台确认，只需等列表状态
+        print(f"[S11] 未能打开拨号登记页（{str(exc)[:80]}），改等列表抽取状态")
+    else:
+        registered = page.register_all_agree(dial_frame, timeout_ms=120000)
+        page.close_dial(dial_frame)
+        print(f"[S11] 已在拨号登记页登记 {registered} 位专家为参与")
     browser_helpers.close_all_layers(session.page)
-    print(f"[S11] 已在拨号登记页登记 {registered} 位专家为参与")
 
-    list_page.search(ctx["project_name"])
-    wait_until(
-        lambda: "已抽名单" in list_page.extract_status_of(ctx["project_name"]),
-        timeout_s=45,
-        message="拨号登记后列表抽取状态未变为“已抽名单”",
-    )
-    assert_true("已抽名单" in list_page.extract_status_of(ctx["project_name"]),
-                "抽取完成判定失败")
+    # 列表数据是快照：每次轮询重新搜索（会触发后台 settle，把抽取状态落为已抽名单）
+    def _extract_done() -> bool:
+        list_page.search(name)
+        return "已抽名单" in list_page.extract_status_of(name)
+
+    wait_until(_extract_done, timeout_s=150,
+               message="拨号登记后列表抽取状态未变为“已抽名单”")
     print("[S11] 抽取完成（列表抽取状态=已抽名单）OK")
     ctx["expert_uuids"] = expert_uuids
     return ctx
