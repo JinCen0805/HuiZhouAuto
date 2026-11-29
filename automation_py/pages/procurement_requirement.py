@@ -5,7 +5,7 @@
 - 编制文件行按政采开关 1~2 行（REQUIREMENT，政采再加 PLAN）；
 - OnlyOffice 编辑器弹窗按钮「保存并继续」= force-save → 轮询 status → confirm-save；失败只弹提示不关窗，可重试；
 - onlyofficeDocument.html 没有接 onDocumentReady，只有 #onlyofficeLoading 隐藏（不代表文档就绪），
-  因此等「弹窗 + #onlyoffice-editor + 跨域 frame(18099) + 余量」；
+  因此等「弹窗 + 跨域编辑器 frame（/web-apps/apps/…，本地 18099 / 线上 8099 等任意地址）+ 余量」；
 - 推送按钮 #submitDocumentBtn（文案“推送主任审批”），二次确认在 top 窗口；成功后 status→16 并进 BT14。
 """
 from __future__ import annotations
@@ -85,10 +85,10 @@ class ProcurementRequirementPage:
         self.page.locator(OO_DLG).wait_for(state="visible", timeout=60000)
         oo = browser_helpers.get_frame(self.page, OO_URL_PATTERN, timeout_ms=60000)
         # DocsAPI.DocEditor 会用 OnlyOffice 跨域 iframe 替换 #onlyoffice-editor 占位 div，
-        # 因此等跨域编辑器 frame（frameEditorId=onlyoffice-editor）出现即代表文档已加载。
+        # 因此等跨域编辑器 frame（/web-apps/apps/…）出现即代表文档已加载；不依赖主机/端口
         deadline = time.time() + 90
         while time.time() < deadline:
-            if any(":18099" in (f.url or "") and "frameEditorId=" in (f.url or "")
+            if any("web-apps/apps/" in (f.url or "") and "frameEditorId=" in (f.url or "")
                    for f in self.page.frames):
                 break
             self.page.wait_for_timeout(500)

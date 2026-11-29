@@ -82,10 +82,12 @@ class JjjcPurchaseAuditPage:
 
         editor = browser_helpers.get_frame(self.page, EDITOR_URL_PATTERN, timeout_ms=60000)
         # DocsAPI 会用 OnlyOffice 跨域 iframe 替换 #editor 挂载点；就绪看 #state 文案 + 跨域 frame
+        # （/web-apps/apps/…，不依赖主机/端口：本地 18099、线上 8099 均可）
         deadline = time.time() + 90
         while time.time() < deadline:
             state_text = editor.locator("#state").inner_text() or ""
-            has_ds_frame = any(":18099" in (f.url or "") and "frameEditorId=editor" in (f.url or "")
+            has_ds_frame = any("web-apps/apps/" in (f.url or "")
+                               and "frameEditorId=editor" in (f.url or "")
                                for f in self.page.frames)
             if "可编辑" in state_text and has_ds_frame:
                 break

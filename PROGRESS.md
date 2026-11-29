@@ -287,3 +287,23 @@
 `scripts/local_draw_bridge.py`（HP→professor 抽取建项 MQ 桥接）、计划种子/数据清理。
 它们不调业务接口，属环境模拟；`env_check.py` / `probe_online_precheck.py` /
 `verify_online_result.py` 三个工具脚本用独立 `login_http` + 只读接口做核对，不进主链。
+
+### 5. v2 线上验证（2026-11-29，172.16.29.215）
+
+用 v2 纯 UI 在线上跑一条 **委托采购**，申请名「医院检验试剂集中采购项目」：
+
+- 跑前：`env_check.py` online 分支 **PASS 28 / WARN 0 / FAIL 0**；`probe_online_precheck.py`
+  名字**空闲**、兼容预算计划 49 个（足够）、经办人候选含“采购办经办人”；
+- 结果：申请单 **`HW-YWB-CG20260218`** → `status=9 采购中`，执行项目 `EP-202611133` **state=A6**，
+  1 子包 / 1 计划，审计通过（HP auditStatus=2、纪检 auditStatus=3），经办人 `cy-cgb-jbr`；
+  `verify_online_result.py` **PASS（未通过检查项 0）**；
+- 过程中发现并修复两个线上适配问题：
+  1. S15/S16 的 OnlyOffice 就绪判定写死了本地端口 `:18099`，线上编辑器实际在
+     `http://172.16.29.214:8099` → 改为按跨域编辑器 frame `web-apps/apps/…` +
+     `frameEditorId=` 判定（主机/端口无关），S15/S16 续跑通过；
+  2. 审批弹窗经办人下拉“包含关键字”会命中「采购办经办人1」→ 改为优先
+     “关键字后非数字”的选项、再取最短文本，并新增单测 `tests/unit/test_approval_options.py`；
+- 数据：线上遗留 1 条测试申请（`HW-YWB-CG20260218`，已推进到采购中），按需由环境管理员清理；
+- 报告：`reports/UI自动化-20261129-ONLINE-V2-01`（首次 S15 失败）、
+  `reports/UI自动化-20261129-ONLINE-V2-02`（续跑成功）、
+  核对日志 `reports/online-20261129-v2-verify/`（env_check/precheck/verify/截图/探针）。

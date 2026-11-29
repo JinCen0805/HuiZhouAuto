@@ -197,26 +197,41 @@ class ApprovalWorkbenchPage:
             self.page.wait_for_timeout(1500)
 
     @staticmethod
-    def _select_layui_option_by_text(frame, select_selector: str, keyword: str,
-                                     timeout_ms: int = 15000) -> None:
-        """Layui 重绘 select：按选项文本包含关键字选人（如“采购办经办人”）。"""
+    def pick_option_index(texts: list[str], keyword: str) -> int:
+        """按关键字选下拉项：优先“关键字后面不是数字”的选项，避免选中「采购办经办人1」。
+
+        返回下标；没有匹配返回 -1。同组内取文本最短者（更接近纯姓名/岗位名）。
+        """
+        if not keyword:
+            return 0 if texts else -1
+        import re
+
+        exactish = [i for i, t in enumerate(texts)
+                    if re.search(re.escape(keyword) + r"(?!\d)", t or "")]
+        loose = [i for i, t in enumerate(texts) if keyword in (t or "")]
+        candidates = exactish or loose
+        if not candidates:
+            return -1
+        return min(candidates, key=lambda i: (len(texts[i] or ""), i))
+
+    @classmethod
+    def _select_layui_option_by_text(cls, frame, select_selector: str, keyword: str,
+                                     timeout_ms: int = 15000) -> str:
+        """Layui 重绘 select：按选项文本选人（如“采购办经办人”）；返回实际选中文本。"""
         box = frame.locator(f"{select_selector} + .layui-form-select")
         deadline = time.time() + timeout_ms / 1000
-        chosen = None
         while time.time() < deadline:
             box.locator(".layui-select-title").click()
             dd = box.locator("dl dd[lay-value]")
-            for i in range(dd.count()):
-                text = (dd.nth(i).inner_text() or "").strip()
-                if keyword and keyword in text:
-                    chosen = dd.nth(i)
-                    break
-            if chosen is not None:
-                break
+            if dd.count() > 0:
+                texts = [(dd.nth(i).inner_text() or "").strip() for i in range(dd.count())]
+                index = cls.pick_option_index(texts, keyword)
+                if index >= 0:
+                    dd.nth(index).click()
+                    print(f"[审批] 选择下拉项：{texts[index]}")
+                    return texts[index]
             frame.wait_for_timeout(500)
-        if chosen is None:
-            raise LookupError(f"审批弹窗下拉里没有含 {keyword!r} 的选项")
-        chosen.click()
+        raise LookupError(f"审批弹窗下拉里没有含 {keyword!r} 的选项")
 
     def complete_ui(self, request_code: str = "", process_name: str = "", task_name: str = "",
                     comment: str = "", bid_evaluation_form: str = "",
