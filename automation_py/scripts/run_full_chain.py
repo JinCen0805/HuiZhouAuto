@@ -77,15 +77,16 @@ def main() -> int:
         return 2
     run_id = args.run_id or new_run_id()
 
-    # 纪检/审计账号的登录 key 在本地 Redis 需要同步（DB9→DB7）
-    try:
-        from scripts.local_env import sync_redis_keys
+    # 纪检/审计账号的登录 key 只有本地栈需要同步（DB9→DB7）；线上由真实环境维护，不能碰本地 Docker
+    if cfg.is_local:
+        try:
+            from scripts.local_env import sync_redis_keys
 
-        synced = sync_redis_keys(["jjzr", "sjyj", "sjbzr"])
-        if synced:
-            print(f"[CLI] Redis key 同步：{synced}")
-    except Exception as exc:  # noqa: BLE001 - 非本地环境无需
-        print(f"[CLI] Redis key 同步跳过：{exc}")
+            synced = sync_redis_keys(["jjzr", "sjyj", "sjbzr"])
+            if synced:
+                print(f"[CLI] Redis key 同步：{synced}")
+        except Exception as exc:  # noqa: BLE001 - 本地 docker 不可用时跳过
+            print(f"[CLI] Redis key 同步跳过：{exc}")
 
     from playwright.sync_api import sync_playwright
 

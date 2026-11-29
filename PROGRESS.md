@@ -303,6 +303,12 @@
      `frameEditorId=` 判定（主机/端口无关），S15/S16 续跑通过；
   2. 审批弹窗经办人下拉“包含关键字”会命中「采购办经办人1」→ 改为优先
      “关键字后非数字”的选项、再取最短文本，并新增单测 `tests/unit/test_approval_options.py`；
+  3. `run_full_chain.py` 的“本地 Redis key 同步”漏了 `is_local` 守卫，线上跑时会误调本机 Docker
+     同步本地 Redis（对线上无效）→ 已加守卫；线上日志不再出现该同步（`ONLINE-V2-03` 实测）。
+- 脚本环境边界：本地基础设施脚本（`local_env` / `local_draw_bridge` / `seed_local_plan` /
+  `cleanup_test_data`）仅本地使用（前者有 `is_local` 守卫，后两者直连本地 Docker MySQL）；
+  工具脚本 `env_check`（有 online 分支）、`probe_online_precheck`、`verify_online_result` 线上要用，
+  `run_full_chain` 两端通用。
 - 数据：线上遗留 1 条测试申请（`HW-YWB-CG20260218`，已推进到采购中），按需由环境管理员清理；
 - 报告：`reports/UI自动化-20261129-ONLINE-V2-01`（首次 S15 失败）、
   `reports/UI自动化-20261129-ONLINE-V2-02`（续跑成功）、
