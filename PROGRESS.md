@@ -275,7 +275,9 @@
   被删模块引用为 0；`BrowserSession.api()` 保留为“直调即抛错”的护栏。
 - 文档同步：根目录 `README` / `docs` 去掉已删除的 `online_smoke`、`HP_AUDIT_SAVE_MODE`、
   `api/method_api`、`api/audit_report` 引用；历史章节提到的 `HP_*_MODE` / online_smoke 均已不存在。
-  子目录 `automation_py/README.md` 已删除，运行方式、代码结构、开发约定统一收敛到根目录 README。
+  子目录 `automation_py/README.md` 已删除，运行方式、代码结构、开发约定统一收敛到根目录 README；
+  根 README 只保留线上/通用运行说明，本地环境专属内容（本地栈启动、OnlyOffice、计划种子/数据清理、
+  本地排障）移入 `docs/环境切换.md` §1.1。
 - 清理后验证：全量 pytest 49 passed / 3 skipped；一条全新全链（方式 2）S01~S20 全绿、
   status=采购中、执行项目 A6（含 S13 页面指定组长路径）；`pytest tests/smoke` 25 passed。
 
