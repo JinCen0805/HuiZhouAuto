@@ -374,3 +374,28 @@
     「规划抽取/勾选专家/拨号登记」入口（只剩查看/时间规划/延期），重试无法自愈，只能换单或先延期。
   - 本次遗留一条卡住的本地单：`FW-YWB-CG20260135`（S11 抽取失败，`extract_status=3`），
     如需清理按本仓库 `cleanup_test_data.py` 口径处理。
+
+### 依赖安装收敛到项目 venv（2026-12-01 晚）
+
+- 背景：依赖原先装在"当前 PATH 上的 Python"（本机实为 DSH 运行时自带的 3.12 解释器），
+  该运行时 11-30 00:42 重建后 playwright/pytest/requests 全部丢失，链路起不来；
+  同时 `requirements.txt` 的 `PyMySQL==2.2.8` 是不存在的版本，`pip install -r` 必然失败，
+  说明 README 的安装步骤此前从未被真实执行验证。
+- README §2/§3 改为项目内虚拟环境：`python -m venv .venv` → 激活 → `pip install -r requirements.txt`
+  → `python -m playwright install chromium`；`.venv/` 已在 `.gitignore`。§11 常见问题补
+  "No module named requests" 与 "Chromium 不存在" 两条。
+- `AGENTS.md`（环境固定值、常用命令）与 `docs/环境修复手册.md` 的 `$py` 统一改为
+  `automation_py\.venv\Scripts\python.exe`。
+- `core/config.py`：`DEFAULT_PYTHON` 指向 venv 解释器；新增 `chromium_from_env`，
+  `Config.load()` 读 `HP_CHROMIUM` 做显式覆盖。
+- `core/browser.py`：`chromium_path()` 在"未显式指定且本机默认路径不存在"时返回空串，
+  `launch()` 不再传 `executable_path`，改用 Playwright 自带浏览器 —— 别人 clone 后无需改代码；
+  `HP_CHROMIUM` 指定了错误路径则直接报错，不静默回落。`scripts/env_check.py` 的 Chromium
+  检查同步支持该回落（未配置时报 Playwright 自带浏览器）。
+- 单测：新增 `tests/unit/test_chromium_path.py`（4 例）。
+- 验证（全部在 venv 内执行）：`pytest -q` **58 passed / 3 skipped**；`tests/smoke` 25 passed；
+  `env_check.py` **PASS 40 / WARN 0 / FAIL 0**；六方式全新单顺序全链 0 重试、均 `status=9`：
+  1 委托 `FW-YWB-CG20260148`/`EP-2026128` A6、2 比选 `FW-YWB-CG20260149`/`EP-2026129` A6、
+  3 竞争谈判 `FW-YWB-CG20260150`/`EP-20261210` A6、4 唯一来源 `FW-YWB-CG20260151`/`EP-20261211` A6、
+  7 议价 `FW-YWB-CG20260152`/`EP-20261212` A7、7 比价 `FW-YWB-CG20260153`/`EP-20261213` A7；
+  报告目录 `reports/UI自动化-20261201-M{1,2,3,4,7Y,7B}-V01/`。

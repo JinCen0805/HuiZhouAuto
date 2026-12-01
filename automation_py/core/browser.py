@@ -19,21 +19,29 @@ PAGE_READY_TIMEOUT_MS = 20000
 
 
 def chromium_path(cfg: Config | None = None) -> str:
+    """返回显式指定的 Chromium 路径；未指定且默认路径不存在时返回空串。
+
+    空串表示"用 Playwright 自带的浏览器"（`python -m playwright install chromium` 装的那个），
+    这样别人 clone 仓库后不必改代码就能跑。若用 HP_CHROMIUM 显式指定了错误路径，则直接报错。
+    """
     cfg = cfg or Config.load()
-    path = Path(cfg.chromium_path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Chromium 不存在：{path}\n请安装或修改 HP_CHROMIUM 环境变量 / config.DEFAULT_CHROMIUM"
-        )
-    return str(path)
+    raw = (cfg.chromium_path or "").strip()
+    if raw and Path(raw).exists():
+        return raw
+    if getattr(cfg, "chromium_from_env", False):
+        raise FileNotFoundError(f"HP_CHROMIUM 指向的浏览器不存在：{raw}")
+    return ""
 
 
 def launch(playwright, cfg: Config | None = None, headless: bool = True):
-    """启动 Chromium，返回 Browser。"""
-    return playwright.chromium.launch(
-        executable_path=chromium_path(cfg),
-        headless=headless,
-    )
+    """启动 Chromium，返回 Browser。
+
+    优先用显式指定的可执行文件；没有则交给 Playwright 自带的浏览器。
+    """
+    executable = chromium_path(cfg)
+    if executable:
+        return playwright.chromium.launch(executable_path=executable, headless=headless)
+    return playwright.chromium.launch(headless=headless)
 
 
 def new_context(browser, cookies: list[dict] | None = None, storage_state: str | dict | None = None,

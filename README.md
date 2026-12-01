@@ -24,21 +24,34 @@
 
 ## 2. 运行前提
 
-- Windows 10/11，Python 3.12；
+- Windows 10/11，本机已安装 Python 3.12+（只用来创建项目虚拟环境，脚本本身跑在 `.venv` 里）；
 - 能访问测试环境（如 `http://172.16.29.215`），并具备各角色测试账号；
-- 依赖：Playwright Chromium、`ddddocr`（验证码 OCR）。
+- 浏览器由 Playwright 安装（`python -m playwright install chromium`），也可用 `HP_CHROMIUM` 指定已有的 Chrome。
 
 ## 3. 安装
 
 ```powershell
 git clone https://github.com/JinCen0805/HuiZhouAuto.git
 cd HuiZhouAuto\automation_py
+
+# 1) 建项目自带虚拟环境：依赖只装这里，换系统 Python 或升级其他工具都不受影响
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2) 装依赖 + 浏览器
 python -m pip install -r requirements.txt
 python -m playwright install chromium
 ```
 
-> 若使用系统 Python 且不希望装进全局环境，可单独用户级安装 OCR 依赖：
-> `python -m pip install --user ddddocr`。
+说明：
+
+- 之后所有命令都在**已激活 `.venv` 的窗口**里执行；不想激活就把 `python` 换成
+  `D:\Desktop\HuiZhouAuto\automation_py\.venv\Scripts\python.exe`。
+- `.venv/` 已被 Git 忽略，不要提交；换机器/重装时重跑上面三条即可。
+- 浏览器默认用 Playwright 装的那个；要固定用某个已装好的 Chrome，设置
+  `$env:HP_CHROMIUM='C:\...\chrome.exe'`（路径不存在会直接报错，不会静默回落）。
+- PowerShell 提示“禁止运行脚本”时先执行：
+  `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`。
 
 ## 4. 配置账号密码
 
@@ -209,6 +222,8 @@ python scripts/run_full_chain.py --from S19 --request-code FW-YWB-CG20260108 `
 
 | 现象 | 处理 |
 |---|---|
+| `No module named 'requests'` / `'playwright'` | venv 没激活或装到了别的 Python：`.\.venv\Scripts\Activate.ps1` 后重跑 `python -m pip install -r requirements.txt` |
+| `Chromium 不存在` / 启动即报可执行文件缺失 | 在 venv 里跑 `python -m playwright install chromium`；或设置 `HP_CHROMIUM` 指向已有 chrome.exe |
 | 登录失败/toast 提示验证码错误 | 确认已安装 `ddddocr`；登录页 OCR 失败会自动换图重试，连续失败看 `reports/<runId>/console.log` |
 | 菜单为空 / 跳回登录页 | 登录态失效：删除 `automation_py/.sessions/` 下对应缓存重新登录（脚本也会自动重登） |
 | S15/S16 卡在 OnlyOffice | 检查 OnlyOffice 服务与 `onlyoffice.jwtSecret` 配置，见 `docs/环境修复手册.md` |

@@ -20,14 +20,14 @@ ENV_FILE_PATH = PACKAGE_ROOT / ".env.local"
 DEFAULT_BASE_URL = "http://127.0.0.1"
 DEFAULT_ENV = "local"
 ONLINE_BASE_URL = "http://172.16.29.215"
+# 本机惯用的 Chromium 路径。其他机器上不存在时自动改用 Playwright 自带浏览器，
+# 也可用 HP_CHROMIUM=<chrome.exe 绝对路径> 显式指定。
 DEFAULT_CHROMIUM = (
     r"C:\Users\Grayson\AppData\Local\ms-playwright"
     r"\chromium-1234\chrome-win64\chrome.exe"
 )
-DEFAULT_PYTHON = (
-    r"C:\Users\Grayson\.dsh\dsh-runtimes\dsh-primary-runtime"
-    r"\dependencies\python\python.exe"
-)
+# 项目自带虚拟环境（README 安装步骤创建；依赖只装在这里，换系统 Python 不受影响）
+DEFAULT_PYTHON = str(PACKAGE_ROOT / ".venv" / "Scripts" / "python.exe")
 
 
 def load_env_file(path: Path | None = None) -> dict[str, str]:
@@ -53,6 +53,7 @@ class Config:
     base_url: str = DEFAULT_BASE_URL
     environment: str = DEFAULT_ENV
     chromium_path: str = DEFAULT_CHROMIUM
+    chromium_from_env: bool = False
     python_path: str = DEFAULT_PYTHON
     env_file: dict[str, str] = field(default_factory=load_env_file)
     flow: dict = field(default_factory=dict)
@@ -64,6 +65,12 @@ class Config:
         cfg.environment = os.environ.get("HP_ENV", cfg.environment)
         default_url = ONLINE_BASE_URL if cfg.environment == "online" else cfg.base_url
         cfg.base_url = os.environ.get("HP_BASE_URL", default_url).rstrip("/")
+        # 浏览器路径：HP_CHROMIUM 显式指定优先；未指定时用本机默认路径，
+        # 默认路径在别的机器上不存在时由 core.browser 回落到 Playwright 自带浏览器
+        chromium_env = (os.environ.get("HP_CHROMIUM") or "").strip()
+        if chromium_env:
+            cfg.chromium_path = chromium_env
+            cfg.chromium_from_env = True
         if FLOW_CONFIG_PATH.exists():
             cfg.flow = json.loads(FLOW_CONFIG_PATH.read_text(encoding="utf-8"))
         return cfg

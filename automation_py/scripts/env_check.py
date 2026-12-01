@@ -95,10 +95,19 @@ def check_imports() -> str:
 def check_chromium() -> str:
     from core.browser import chromium_path
 
-    path = Path(chromium_path(CFG))
-    if path.stat().st_size < 1024 * 1024:
-        raise RuntimeError(f"Chromium 文件异常：{path}")
-    return f"{path.name} ({path.stat().st_size // 1024 // 1024} MB)"
+    path = chromium_path(CFG)
+    if not path:
+        # 未指定（或指定的本机默认路径不存在）→ 用 Playwright 自带的那一个
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            path = pw.chromium.executable_path
+    p = Path(path)
+    if not p.exists():
+        raise RuntimeError(f"Chromium 不存在：{p}（先执行 python -m playwright install chromium）")
+    if p.stat().st_size < 1024 * 1024:
+        raise RuntimeError(f"Chromium 文件异常：{p}")
+    return f"{p.name} ({p.stat().st_size // 1024 // 1024} MB)"
 
 
 def check_playwright_launch() -> str:

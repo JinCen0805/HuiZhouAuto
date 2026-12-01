@@ -44,8 +44,8 @@ pytest-playwright + requests（工具脚本）+ ddddocr（登录验证码 OCR）
 
 | 项 | 值 |
 |---|---|
-| Python | `C:\Users\Grayson\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe` |
-| Chromium | `C:\Users\Grayson\AppData\Local\ms-playwright\chromium-1234\chrome-win64\chrome.exe` |
+| Python | `D:\Desktop\HuiZhouAuto\automation_py\.venv\Scripts\python.exe`（项目自带 venv，依赖只装这里；`.venv/` 已被 gitignore） |
+| Chromium | 默认用 Playwright 自带浏览器（`python -m playwright install chromium`）；本机惯用 `C:\Users\Grayson\AppData\Local\ms-playwright\chromium-1234\chrome-win64\chrome.exe`，需要时用 `HP_CHROMIUM` 指定 |
 | 前端入口 | `http://127.0.0.1/HospitalProcurement/index.html` |
 | 密码变量 | `HP_PASSWORD_<账号大写，- 换 _>`；`.env.local` 模板见 `automation_py/.env.local.example` |
 | 报告目录 | `automation_py/reports/{runId}/` |
@@ -53,7 +53,7 @@ pytest-playwright + requests（工具脚本）+ ddddocr（登录验证码 OCR）
 ## 5. 常用命令
 
 ```powershell
-$py = "C:\Users\Grayson\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe"
+$py = "D:\Desktop\HuiZhouAuto\automation_py\.venv\Scripts\python.exe"
 cd D:\Desktop\HuiZhouAuto\automation_py
 & $py scripts/env_check.py
 & $py -m pytest -q
