@@ -335,3 +335,42 @@
   均为 3 计划/3 子包（方式 1 为 1 计划）。
 - 线上测试数据（6 条申请 + 各自执行项目）：`HW-YWB-CG20260218/219/220`、
   `FW-YWB-CG20260129/130/131`，按需由环境管理员清理。
+
+## 2026-12-01 被控系统同步后的本地验证（v2 分支）
+
+- 同步范围：12-01 15:26～15:59 各仓库 fast-forward（hospital-procurement 40 提交、openresty 45、
+  GovernmentProcurement 3、professor 7、procurement-execution 7、db 5、ebiddingnotify 2 等），
+  本地栈 16:14～16:30 已在新代码上重启。新增 DB 补丁（`gov-20261201-survey-continue-draw`）
+  明确"无 SQL / 无 DDL / 无 Liquibase 变更"，本地库无需迁移。
+- 静态比对结论：链路相关页面只有三处改动，**均未破坏现有选择器**，业务代码无需改动。
+  - S11 抽取三页（`extract.html` / `pick.html` / `manualDial.html`）改动最大：新增科室容量校验
+    `validateDepartmentCapacity`、科室下拉按层级缩进并标「本级 N 人」、文案「补抽/再抽」→
+    「继续抽取」、「待手工联系」→「待手动拨号通知」、拨号登记加请求序号丢弃过期轮询 + 乐观置位。
+    自动化依赖的 `#saveExtract`、`#condBody .cond-row`、`.major-suggest-item[data-code]`、
+    `#candBody input[name=cand]`、`#savePick`、`#dialBody button[data-act=AGREE]`、`#dialNotice`、
+    `#closeDial` 全部保留；抽取完成文案仍是「已抽名单」；下拉人数口径仍是含下级合计，
+    与后端 `assertDepartmentCapacity` 一致，`choose_condition` 的 `（N人）` 解析不受「本级」标记影响。
+  - S19 采购方式分配、S16 审计管理：只有字段文案改名（「子包审定金额」→「子包审定建议金额」、
+    「审定建议金额」→「审计建议金额」），代码不依赖这些文案。
+  - S01 申请单列表：只有附件 OnlyOffice 预览的缓存版本号与预览接口路径变化，链路不涉及。
+  - 纪检平台（DisciplineSupervision 前端、discipline-supervision 后端）本次无改动。
+- 环境（本地，均非代码问题）：
+  - 3.12 解释器缺 playwright/pytest（`requests` 也缺），按 `requirements.txt` 用户级重装恢复；
+    `requirements.txt` 里 `PyMySQL==2.2.8` 是**不存在的版本**，`pip install -r` 会直接失败，已改为 `1.2.4`。
+  - professor 的 `professor.draw.create.queue` 消费者在 16:34 因队列声明失败被 Spring 终止且不自愈，
+    S11 勾选页因此候选 0 人；`local-stack.ps1 -Action restart-service -Service professor` 后恢复
+    （队列消费者挂上、积压消息消费、建项成功）。
+  - 本地预算计划耗尽：GP 存量计划 `valid_from` 在未来，后端判不可引用（页面仍展示），
+    `seed_local_plan.py` 补种子计划后 S01 恢复。
+- 六方式全链复验（全新单、顺序执行、均 0 次重试、S01～S20 全绿）：
+  1 委托 `FW-YWB-CG20260137` / `EP-2026123` A6；2 比选 `FW-YWB-CG20260136` / `EP-2026122` A6；
+  3 竞争谈判 `FW-YWB-CG20260138` / `EP-2026124` A6；4 唯一来源 `FW-YWB-CG20260139` / `EP-2026125` A6；
+  7 议价 `FW-YWB-CG20260140` / `EP-2026126` A7；7 比价 `FW-YWB-CG20260141` / `EP-2026127` A7；
+  申请单全部 `status=9 采购中`。报告目录 `reports/UI自动化-20261201-M{1,2,3,4,7Y,7B}-R01`（方式 2 为 `M2-R06`）。
+- 已知问题（本次暴露，未改代码）：
+  - `--resume` 按申请单状态续跑时，调研阶段申请单状态恒为 7（待调研），续跑会落到 S06 而不是
+    S11/S13；调研中途续跑需显式 `--from S11`（抽取）或 `--from S13`（论证）。
+  - S11 失败重试时若「论证开始时间」已过（规划按"保存后 2 分钟"设置），调研论证列表不再给
+    「规划抽取/勾选专家/拨号登记」入口（只剩查看/时间规划/延期），重试无法自愈，只能换单或先延期。
+  - 本次遗留一条卡住的本地单：`FW-YWB-CG20260135`（S11 抽取失败，`extract_status=3`），
+    如需清理按本仓库 `cleanup_test_data.py` 口径处理。
