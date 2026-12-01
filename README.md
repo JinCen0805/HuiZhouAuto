@@ -163,9 +163,60 @@ cd HuiZhouAuto\automation_py
 **真实可选的角色名**，照着改账号文件里的 `role` 即可。指向非本地环境时默认拒绝执行，
 需要显式加 `--allow-online`（防止误触生产）。
 
+### 4.5 三样东西是怎么串起来的
+
+命令行的 `HP_ENV_FILE`、环境文件里的 `HP_ACCOUNTS_FILE`、账号 json、密码，是这样一层层串起来的：
+
+```
+① 命令行（PowerShell 窗口里）
+   $env:HP_ENV_FILE = "D:\...\.env.prod"
+        │ 程序读这个文件
+        ▼
+② .env.prod 里的这一行
+   HP_ACCOUNTS_FILE=D:\...\fixtures\accounts.prod.json
+        │ 程序读这个 json
+        ▼
+③ accounts.prod.json 里的
+   "applicant": { "username": "cbbm1", ... }
+        │ 由账号名推出密码键
+        ▼
+④ 回到 .env.prod 里取
+   HP_PASSWORD_CBBM1=密码
+```
+
+要点：
+
+- **第 ② 步不是隐式约定**，就是你在环境文件里明写的一行；写哪个路径就读哪个 json。
+- 不写 `HP_ACCOUNTS_FILE` 时，默认读 `fixtures/accounts.local.json`（所以本地那个文件可以不写这行）。
+- 密码键名必须和 json 里的 `username` 对得上：`HP_PASSWORD_` + 账号名大写 + `-` 换 `_`。
+  不确定就执行 `python scripts/probe_accounts.py --print-password-keys`。
+
 ## 5. 切换到线上 / 生产环境
 
-**一个变量切换整个环境**（地址、账号文件、密码都在该文件里）：
+**写在哪**：写在 **PowerShell 窗口里**，是一条命令，不是写进某个文件：
+
+```powershell
+cd D:\Desktop\HuiZhouAuto\automation_py
+
+# 先切换（写在跑脚本之前）
+$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.prod"
+
+# 再跑脚本，这个窗口内都生效
+.\.venv\Scripts\python.exe scripts\env_check.py
+```
+
+**为什么要写**：程序默认只认识 `.env.local` 一个文件，它没法自己判断
+`http://172.16.29.215` 是测试还是生产，所以必须由这个变量告诉它读哪一份配置。
+
+**三个特性**：
+
+| 问题 | 答案 |
+|---|---|
+| 能写进文件里吗 | 不能。程序得先知道读哪个文件，才知道文件里写了什么（鸡生蛋） |
+| 一直有效吗 | 不是，**只对当前窗口有效**；关窗口/开新窗口就回到本地 |
+| 不写呢 | 就是本地：读 `.env.local`，连 `127.0.0.1` |
+
+完整切换命令：
 
 ```powershell
 # 线上测试
