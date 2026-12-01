@@ -21,6 +21,9 @@ automation/.sessions/
 # 密码/凭据
 .env.local
 **/.env.local
+# 一个环境一个配置文件（本地/线上测试/生产），只保留示例
+automation_py/.env.*
+!automation_py/.env.local.example
 
 # 分析期临时产物（已保留有价值内容，其余不需要）
 analysis/manual/images2/

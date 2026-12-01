@@ -74,13 +74,23 @@ ONLINE_ACCOUNTS = {
 EXTRA_ACCOUNTS = {"expert": ("cy-zj1", "采购交易系统", "专家")}
 
 
+def _setting(name: str) -> str:
+    """进程环境变量优先，其次环境配置文件（HP_ENV_FILE 指向的 .env.*）。"""
+    value = (os.environ.get(name) or "").strip()
+    if value:
+        return value
+    from core.config import load_env_file
+
+    return (load_env_file().get(name) or "").strip()
+
+
 def environment() -> str:
-    return os.environ.get("HP_ENV", "local").strip().lower() or "local"
+    return (_setting("HP_ENV") or "local").lower() or "local"
 
 
 def accounts_file() -> Path:
-    """账号文件路径；可用 HP_ACCOUNTS_FILE 指向别处。"""
-    override = (os.environ.get("HP_ACCOUNTS_FILE") or "").strip()
+    """账号文件路径；可用 HP_ACCOUNTS_FILE（环境变量或环境配置文件里）指向别处。"""
+    override = _setting("HP_ACCOUNTS_FILE")
     return Path(override) if override else ACCOUNTS_FILE
 
 
@@ -133,7 +143,7 @@ def _overlaid(base: dict[str, tuple[str, str, str]],
         if wanted is None or role in wanted:
             merged[role] = spec
     for role in list(merged):
-        env_user = (os.environ.get(f"HP_ACCOUNT_{role.upper()}") or "").strip()
+        env_user = _setting(f"HP_ACCOUNT_{role.upper()}")
         if env_user:
             merged[role] = (env_user, merged[role][1], merged[role][2])
     if wanted is not None:
@@ -155,7 +165,7 @@ def extra_accounts() -> dict[str, tuple[str, str, str]]:
         if role not in FLOW_ROLES:
             merged[role] = spec
     for role in list(merged):
-        env_user = (os.environ.get(f"HP_ACCOUNT_{role.upper()}") or "").strip()
+        env_user = _setting(f"HP_ACCOUNT_{role.upper()}")
         if env_user:
             merged[role] = (env_user, merged[role][1], merged[role][2])
     return merged

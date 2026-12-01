@@ -428,3 +428,20 @@
   `env_check.py` PASS 43 / WARN 0 / FAIL 0；`probe_accounts.py` 17 个账号全部登录且角色匹配；
   故意写错角色名能报出该平台可选角色；全链「UI自动化-20261202-账号配置验证」到采购中
   （S13 等论证 297.3s，0 次重试），报告目录 `reports/UI自动化-20261202-M2-ACCT/`。
+
+### 环境配置改为"一个环境一个文件"（2026-12-02）
+
+- 背景：切生产时账号名会和测试环境重名（都叫 cbbm1 等）但密码不同，一个 `.env.local`
+  存不下两套密码；此前切换要分别设 `HP_ENV` / `HP_BASE_URL` / `HP_ACCOUNTS_FILE` 三个变量，容易漏。
+- 新增 `HP_ENV_FILE`：指向该环境的配置文件（默认 `.env.local`）。文件里写该环境的
+  `HP_ENV` / `HP_BASE_URL` / `HP_ACCOUNTS_FILE` / `HP_PASSWORD_*`，**切换只设这一个变量**。
+- `core/config.py`：新增 `env_file_path()`；`load_env_file()` 改用 `utf-8-sig`（BOM 容错，否则第一行键名
+  会变成 `\ufeffHP_ENV`）；`Config.load()` 取 HP_ENV / HP_BASE_URL 时按「进程环境变量 > 配置文件 > 默认」。
+- `core/env_profile.py`：新增 `_setting()`（环境变量 > 配置文件），`environment()` /
+  `accounts_file()` / `HP_ACCOUNT_<ROLE>` 全部走它。
+- `.gitignore`：忽略 `automation_py/.env.*`，保留 `.env.local.example`。
+- 文档：`docs/环境切换.md` §1 改为单变量切换 + 配置文件示例；§3 拆清
+  「账号 json / 密码 env / 角色显示名」三者关系；§3.1 生产迁移步骤改为 `HP_ENV_FILE` + `--allow-online`。
+- 验证（本地，未触碰线上）：单测 39 passed；全量 `pytest -q` **74 passed / 3 skipped**；
+  `env_check.py` PASS 43 / WARN 0 / FAIL 0；用临时 profile 实测"设 `HP_ENV_FILE` 即同时切换
+  环境/地址/密码"，且 `probe_accounts.py` 的安全闸门按新环境判定后拒绝执行。

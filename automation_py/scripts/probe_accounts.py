@@ -131,7 +131,20 @@ def main() -> int:
                         help="--list-roles 时用哪个角色键的账号登录，默认 applicant")
     parser.add_argument("--allow-online", action="store_true",
                         help="允许在非本地环境（如生产）执行；不加时拒绝运行")
+    parser.add_argument("--print-password-keys", action="store_true",
+                        help="打印每个账号对应的密码键名，直接复制到 .env.local 填值即可")
     args = parser.parse_args()
+
+    if args.print_password_keys:
+        print("# 把下面每行填上密码，复制进 automation_py/.env.local（本文件不要提交）")
+        by_key: dict[str, list[str]] = {}
+        for role_key, (username, _platform, _keyword) in all_roles().items():
+            key = "HP_PASSWORD_" + username.upper().replace("-", "_")
+            by_key.setdefault(key, []).append(f"{role_key}/{username}")
+        for key, owners in by_key.items():
+            state = "已配置" if (CFG.env(key) or CFG.env("HP_PASS")) else "缺失"
+            print(f"{key}=            # {'、'.join(owners)}（{state}）")
+        return 0
 
     # 安全闸门：本脚本会真的登录目标环境。指向非本地时默认拒绝，避免手滑打到生产。
     if not CFG.is_local and not args.allow_online:

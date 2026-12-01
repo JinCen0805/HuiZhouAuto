@@ -30,13 +30,25 @@ DEFAULT_CHROMIUM = (
 DEFAULT_PYTHON = str(PACKAGE_ROOT / ".venv" / "Scripts" / "python.exe")
 
 
+def env_file_path() -> Path:
+    """当前环境配置文件：默认 ``.env.local``，可用 ``HP_ENV_FILE`` 指向别的文件。
+
+    约定：一个环境一个文件（如 ``.env.local`` / ``.env.online`` / ``.env.prod``），
+    文件里写该环境的 HP_ENV / HP_BASE_URL / HP_ACCOUNTS_FILE / HP_PASSWORD_*，
+    切换环境只改 ``HP_ENV_FILE`` 一个变量。
+    """
+    override = (os.environ.get("HP_ENV_FILE") or "").strip()
+    return Path(override) if override else ENV_FILE_PATH
+
+
 def load_env_file(path: Path | None = None) -> dict[str, str]:
-    """解析 `.env.local`（KEY=VALUE，# 注释），不覆盖已存在的进程环境变量。"""
-    path = path or ENV_FILE_PATH
+    """解析环境配置文件（KEY=VALUE，# 注释），不覆盖已存在的进程环境变量。"""
+    path = path or env_file_path()
     data: dict[str, str] = {}
     if not path.exists():
         return data
-    for raw in path.read_text(encoding="utf-8").splitlines():
+    # utf-8-sig：Windows 记事本/PowerShell 写出的文件常带 BOM，否则第一行键名会变成 \ufeffHP_ENV
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -61,13 +73,18 @@ class Config:
     @classmethod
     def load(cls) -> "Config":
         cfg = cls()
-        # 环境切换：HP_ENV=local/online，HP_BASE_URL 指定线上入口
-        cfg.environment = os.environ.get("HP_ENV", cfg.environment)
+        # 环境切换：进程环境变量 > 环境配置文件（HP_ENV_FILE）> 默认值
+        profile = cfg.env_file
+        cfg.environment = (os.environ.get("HP_ENV")
+                           or profile.get("HP_ENV")
+                           or cfg.environment).strip().lower() or "local"
         default_url = ONLINE_BASE_URL if cfg.environment == "online" else cfg.base_url
-        cfg.base_url = os.environ.get("HP_BASE_URL", default_url).rstrip("/")
+        cfg.base_url = (os.environ.get("HP_BASE_URL")
+                        or profile.get("HP_BASE_URL")
+                        or default_url).rstrip("/")
         # 浏览器路径：HP_CHROMIUM 显式指定优先；未指定时用本机默认路径，
         # 默认路径在别的机器上不存在时由 core.browser 回落到 Playwright 自带浏览器
-        chromium_env = (os.environ.get("HP_CHROMIUM") or "").strip()
+        chromium_env = (os.environ.get("HP_CHROMIUM") or profile.get("HP_CHROMIUM") or "").strip()
         if chromium_env:
             cfg.chromium_path = chromium_env
             cfg.chromium_from_env = True
