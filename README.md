@@ -31,14 +31,15 @@
 ## 3. 安装
 
 ```powershell
+# 第 1 步：拿到代码（只有第一次需要）
 git clone https://github.com/JinCen0805/HuiZhouAuto.git
 cd HuiZhouAuto\automation_py
 
-# 1) 建项目自带虚拟环境：依赖只装这里，换系统 Python 或升级其他工具都不受影响
+# 第 2 步：建项目自带虚拟环境并激活
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 2) 装依赖 + 浏览器
+# 第 3 步：装依赖和浏览器
 python -m pip install -r requirements.txt
 python -m playwright install chromium
 ```
@@ -49,7 +50,9 @@ python -m playwright install chromium
   这时 `python` 才是项目自己的那个解释器。**每开一个新窗口都要重新激活一次。**
 - **不想激活也可以**：把命令里的 `python` 直接换成 `.\.venv\Scripts\python.exe`，
   例如 `.\.venv\Scripts\python.exe scripts\env_check.py`，效果完全一样。
-- **`.venv/` 不要提交**：它已被 Git 忽略；换电脑或重装时，把本节命令重跑一遍即可。
+- **`.venv/` 不要提交**：它已被 Git 忽略。
+- **换电脑或重装时**：只需重跑**第 2、3 步的 4 条命令**（建 `.venv`、激活、装依赖、装浏览器）；
+  第 1 步的 `git clone` 只有第一次需要。代码已经更新时也不必重新 clone。
 - **浏览器**：默认用 `python -m playwright install chromium` 装的那个。想改用本机已装的 Chrome，
   先设置 `$env:HP_CHROMIUM='C:\Program Files\Google\Chrome\Application\chrome.exe'`；
   这个路径写错会直接报错，不会悄悄换成别的浏览器。
