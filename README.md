@@ -79,7 +79,16 @@ Copy-Item .env.local.example .env.local     # 然后填入本地账号密码
 
 账号可以用内置值，不必改；只填密码即可。
 
-### 4.2 换环境（线上测试 / 生产）
+### 4.2 新增一个环境（线上测试 / 生产 / UAT 都一样）
+
+**环境数量不限**，每个环境就两个文件。命名自己定，只要两处路径对得上：
+
+| 环境 | 账号文件 | 配置文件 | 用的时候设 |
+|---|---|---|---|
+| 本地 | `fixtures/accounts.local.json`（可选，不建就用代码内置账号） | `.env.local` | 不设变量 |
+| 线上测试 | `fixtures/accounts.online.json` | `.env.online` | `HP_ENV_FILE=...\.env.online` |
+| 生产 | `fixtures/accounts.prod.json` | `.env.prod` | `HP_ENV_FILE=...\.env.prod` |
+| 想再加一个 UAT | `fixtures/accounts.uat.json` | `.env.uat` | `HP_ENV_FILE=...\.env.uat` |
 
 **第一步：写账号文件**。复制模板，把 16 个 `username` 换成该环境的账号：
 
@@ -122,9 +131,27 @@ HP_PASSWORD_ZHAOLIU=密码
 - 等号两边**不要加空格**：`HP_ENV=online` 对，`HP_ENV = online` 会读错；
 - 尖括号是占位符，必须换成真实地址；
 - 这些文件都已被 gitignore，**不要提交，也不要把密码贴到文档/聊天/日志里**；
-- 不确定密码键名时，用下面第 4.3 步的命令直接打印出来。
+- 不确定密码键名时，用下面第 4.4 步的命令直接打印出来。
 
-### 4.3 验证账号和密码
+### 4.3 环境判定规则（重要）
+
+代码里只有「本地 / 非本地」两套分支，判定看的是**地址**，不是文件名叫什么：
+
+```python
+is_local = (HP_ENV != "online") and 地址是 127.0.0.1 或 localhost
+```
+
+由此两条硬性要求：
+
+1. **远程环境一律写 `HP_ENV=online`**（生产、UAT、测试环境都写 `online`）。
+   如果写 `HP_ENV=uat` 这类自定义值，**必须同时显式写 `HP_BASE_URL`**；否则地址会退回默认
+   `127.0.0.1`，被当成本地，写保护就失效了。
+2. 只要地址不是本机，自动化就当作线上处理（这是安全兜底）：
+   - `run_full_chain.py` 必须 `HP_ALLOW_ONLINE_WRITES=1` 才允许写业务数据；
+   - `env_check.py` 走线上分支（不检查 Docker 与本地 MQ）；
+   - `probe_accounts.py` 必须显式 `--allow-online` 才肯登录。
+
+### 4.4 验证账号和密码
 
 ```powershell
 cd HuiZhouAuto\automation_py
