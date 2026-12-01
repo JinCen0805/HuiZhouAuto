@@ -11,6 +11,8 @@ from flows.common import wait_until
 
 EXPERT_COUNT = 3
 GATHER_PLACE = "自动化测试会议室"
+# 论证开始时间的提前量：留足重试余量（论证一开始，列表就不再给抽取/勾选/拨号入口）
+GATHER_LEAD_MINUTES = 5
 PICK_URL = "surveyArgument/pick.html"
 
 
@@ -37,12 +39,18 @@ def s11_extract(session, ctx: dict) -> dict:
     if planned:
         print(f"[S11] 已有抽取规划（抽取状态={status}，已确认 {confirmed}/{total}），跳过规划")
     else:
+        if not list_page.has_action(ctx["project_name"], "规划抽取"):
+            # 列表既没有规划入口、也不是"已规划"，通常是论证开始时间已过（前端不再渲染抽取按钮）
+            raise AssertionError(
+                "调研论证列表没有「规划抽取」入口，无法新建抽取规划"
+                f"（抽取状态={status or '空'}）。原因通常是论证开始时间已过："
+                "请在列表点「延期」把论证开始时间推到当前之后，或换一条新申请单。")
         frame = page.open_extract(ctx["project_name"])
         chosen = page.choose_condition(frame, min_count=EXPERT_COUNT)
         start, _ = page.fill_plan(
             frame, dial_mode="MANUAL", gather_place=GATHER_PLACE,
             expert_count=EXPERT_COUNT, condition_key=chosen["code"],
-            condition_name=chosen["name"])
+            condition_name=chosen["name"], gather_minutes=GATHER_LEAD_MINUTES)
         ctx["gather_time"] = start
         ctx["argument_condition"] = chosen
         result = page.save_plan(frame)

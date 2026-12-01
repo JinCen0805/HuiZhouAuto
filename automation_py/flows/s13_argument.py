@@ -33,7 +33,9 @@ def s13_argument(session, ctx: dict) -> dict:
         from datetime import datetime
 
         gather_dt = datetime.strptime(str(gather_time)[:19], "%Y-%m-%d %H:%M:%S")
-        deadline = time.time() + 240
+        # S11 规划时论证开始时间留 5 分钟余量（见 flows/s11_extract.GATHER_LEAD_MINUTES），
+        # 这里必须等得比它久；续跑时 gatherTime 已过则不会进入循环。
+        deadline = time.time() + 420
         while datetime.now() < gather_dt:
             if time.time() > deadline:
                 raise TimeoutError(f"等待论证开始超时（gatherTime={gather_time}）")

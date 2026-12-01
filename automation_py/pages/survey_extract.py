@@ -79,9 +79,13 @@ class SurveyExtractPage:
         return frame
 
     def fill_plan(self, frame, *, dial_mode: str, gather_place: str, expert_count: int,
-                  condition_key: str, condition_name: str, gather_minutes: int = 2,
+                  condition_key: str, condition_name: str, gather_minutes: int = 5,
                   gather_hours: float = 2) -> tuple[str, str]:
-        """按人工口径填规划表：线下论证 / 手动抽选 / 指定通知方式 / 时间 / 地点 / 人数 / 条件。"""
+        """按人工口径填规划表：线下论证 / 手动抽选 / 指定通知方式 / 时间 / 地点 / 人数 / 条件。
+
+        论证开始时间留 5 分钟余量（默认）：S11 失败重试时若论证已开始，调研论证列表就不再渲染
+        「规划抽取/勾选专家/拨号登记」按钮（只剩查看/时间规划/延期），重试无法自愈。
+        """
         self._select_radio(frame, "argumentMode", "OFFLINE")
         self._select_radio(frame, "extractMode", "MANUAL")
         # 通知方式为 2026-11-26 新增控件；旧版前端没有时跳过，由调用方按 getDetail 回读结果分流
