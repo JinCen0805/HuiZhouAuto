@@ -59,32 +59,103 @@ python -m playwright install chromium
 - **提示"禁止运行脚本"**：Windows 默认策略会拦住 `Activate.ps1`，先执行
   `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 即可（只对当前窗口生效）。
 
-## 4. 配置账号密码
+## 4. 配置账号与密码
+
+账号和密码**都不写在代码里**，全部放在 `automation_py` 下的两个地方：
+
+| 放什么 | 文件 | 是否入库 |
+|---|---|---|
+| 账号（16 个角色） | `fixtures/accounts.local.json`（本地/测试）、`fixtures/accounts.prod.json`（生产） | 否（gitignore） |
+| 地址 + 密码 | `.env.local`（本地）、`.env.prod`（生产） | 否（gitignore） |
+
+**一个环境一套文件**，所以就算两个环境用同名账号（比如都叫 `cbbm1`）、密码不同，也不会冲突。
+
+### 4.1 本地（最小配置）
 
 ```powershell
 cd HuiZhouAuto\automation_py
-Copy-Item .env.local.example .env.local
+Copy-Item .env.local.example .env.local     # 然后填入本地账号密码
 ```
 
-密码键名规则：`HP_PASSWORD_<账号大写，- 换 _>`，例如 `HP_PASSWORD_CBBM1`、`HP_PASSWORD_ZHAOLIU`、
-`HP_PASSWORD_SJYJ`、`HP_PASSWORD_SJBZR`、`HP_PASSWORD_YBJCSGYS1`。`.env.local` 已被 Git 忽略，
-禁止提交、粘贴到文档或日志。
+账号可以用内置值，不必改；只填密码即可。
 
-## 5. 切换到线上环境
+### 4.2 换环境（线上测试 / 生产）
 
-在**当前 PowerShell 窗口**执行：
+**第一步：写账号文件**。复制模板，把 16 个 `username` 换成该环境的账号：
 
 ```powershell
-$env:HP_ENV='online'
-$env:HP_BASE_URL='http://172.16.29.215'
-$env:HP_ALLOW_ONLINE_WRITES='1'
+cd HuiZhouAuto\automation_py\fixtures
+Copy-Item accounts.example.json accounts.prod.json
+notepad accounts.prod.json
 ```
 
-| 变量 | 作用 |
+每个角色有三项：`username`（登录账号）、`platform`（平台卡片文字，要完全一致）、
+`role`（角色显示名，子串匹配）。**只改 `username` 就行**，另两项是角色名称，通常不用动。
+
+**第二步：写环境文件**。它是纯文本，不是命令，别粘到命令行执行：
+
+```powershell
+notepad D:\Desktop\HuiZhouAuto\automation_py\.env.prod
+```
+
+内容（把尖括号占位符换成真实值）：
+
+```
+HP_ENV=online
+HP_BASE_URL=http://<生产地址>
+HP_ACCOUNTS_FILE=D:\Desktop\HuiZhouAuto\automation_py\fixtures\accounts.prod.json
+HP_PASSWORD_CBBM1=密码
+HP_PASSWORD_ZHAOLIU=密码
+```
+
+每行含义：
+
+| 行 | 含义 |
 |---|---|
-| `HP_ENV` | `online` 表示线上环境 |
-| `HP_BASE_URL` | 线上入口地址 |
-| `HP_ALLOW_ONLINE_WRITES` | 线上写操作授权开关；不设置时全链拒绝执行 |
+| `HP_ENV=online` | 表示这不是本地环境（本地写 `local`） |
+| `HP_BASE_URL` | 系统入口地址 |
+| `HP_ACCOUNTS_FILE` | 账号文件路径；不写就用默认的 `accounts.local.json` |
+| `HP_PASSWORD_<账号大写>` | 该账号的密码；账号名里的 `-` 换成 `_` |
+
+注意事项：
+
+- 等号两边**不要加空格**：`HP_ENV=online` 对，`HP_ENV = online` 会读错；
+- 尖括号是占位符，必须换成真实地址；
+- 这些文件都已被 gitignore，**不要提交，也不要把密码贴到文档/聊天/日志里**；
+- 不确定密码键名时，用下面第 4.3 步的命令直接打印出来。
+
+### 4.3 验证账号和密码
+
+```powershell
+cd HuiZhouAuto\automation_py
+.\.venv\Scripts\python.exe scripts\probe_accounts.py --print-password-keys   # 打印要填的密码键名
+.\.venv\Scripts\python.exe scripts\probe_accounts.py                        # 逐个登录并核对角色
+```
+
+第二条会输出「角色键 → 账号 → 平台 → 期望角色 → 实际角色」；有 `[失败]` 时它会列出该平台
+**真实可选的角色名**，照着改账号文件里的 `role` 即可。指向非本地环境时默认拒绝执行，
+需要显式加 `--allow-online`（防止误触生产）。
+
+## 5. 切换到线上 / 生产环境
+
+**一个变量切换整个环境**（地址、账号文件、密码都在该文件里）：
+
+```powershell
+# 线上测试
+$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.online"
+
+# 生产
+$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.prod"
+
+# 回本地（不设这个变量就是本地）
+Remove-Item Env:HP_ENV_FILE -ErrorAction SilentlyContinue
+```
+
+写业务数据还需要单独授权，不设时全链会拒绝执行：
+
+```powershell
+$env:HP_ALLOW_ONLINE_WRITES='1'
+```
 
 切换后先跑只读检查（不会创建业务数据）：
 
@@ -230,6 +301,8 @@ python scripts/run_full_chain.py --from S19 --request-code FW-YWB-CG20260108 `
 |---|---|
 | `No module named 'requests'` / `'playwright'` | venv 没激活或装到了别的 Python：`.\.venv\Scripts\Activate.ps1` 后重跑 `python -m pip install -r requirements.txt` |
 | `Chromium 不存在` / 启动即报可执行文件缺失 | 在 venv 里跑 `python -m playwright install chromium`；或设置 `HP_CHROMIUM` 指向已有 chrome.exe |
+| 角色选不到 / 登录后角色不对 | 跑 `python scripts/probe_accounts.py`；它会把该平台真实可选的角色名列出来，照着改账号文件里的 `role` |
+| 配了地址/密码却不生效 | 确认写在 `HP_ENV_FILE` 指向的那个文件里；等号两边不要空格；文件第一行带 BOM 也能读 |
 | 登录失败/toast 提示验证码错误 | 确认已安装 `ddddocr`；登录页 OCR 失败会自动换图重试，连续失败看 `reports/<runId>/console.log` |
 | 菜单为空 / 跳回登录页 | 登录态失效：删除 `automation_py/.sessions/` 下对应缓存重新登录（脚本也会自动重登） |
 | S15/S16 卡在 OnlyOffice | 检查 OnlyOffice 服务与 `onlyoffice.jwtSecret` 配置，见 `docs/环境修复手册.md` |
