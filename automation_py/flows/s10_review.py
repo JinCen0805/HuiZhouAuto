@@ -37,8 +37,8 @@ def s10_review(applicant_session, director_session, ctx: dict) -> dict:
     assert_true(passed >= 1, f"未完成任何供应商初审（passed={passed}）")
     print(f"[S10] 干事初审通过 {passed} 家")
 
-    # 2) 提交主任审批
-    handler_page.submit_to_director("zhaoliu")
+    # 2) 提交主任审批（主任账号取自账号配置，不写死）
+    handler_page.submit_to_director()
     ui_state.wait_survey_state(
         applicant_session, ctx["project_name"], (ui_state.SV_WAIT_DIRECTOR,),
         timeout_s=30, src="S10 提交主任审批后")

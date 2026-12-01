@@ -75,7 +75,12 @@ class SurveyResultPage:
             detail_frame.wait_for_timeout(1000)
         return passed
 
-    def submit_to_director(self, director_keyword: str = "zhaoliu") -> None:
+    def submit_to_director(self, director_keyword: str | None = None) -> None:
+        # 主任账号不写死：默认取账号配置里的 director（换环境/换账号只改配置）
+        if not director_keyword:
+            from core.env_profile import accounts
+
+            director_keyword = accounts()["director"][0]
         # 提交按钮在 detail iframe 内；顶部页面可能残留同 id 的隐藏按钮，不能取顶部。
         detail = browser_helpers.get_frame(self.page, DETAIL_URL_PATTERN)
         button = detail.locator("#btnSubmitDirector").last

@@ -36,25 +36,15 @@ CFG = Config.load()
 RESULTS: list[dict] = []
 started_global = time.time()
 
-# 账号检查：(账号, 平台, 期望角色关键字)
-CORE_ACCOUNTS = [
-    ("cbbm1", "采购交易系统", "承办部门经办"),
-    ("jjzr", "纪检监察平台", "纪检监察主任"),
-    ("ybjcsgys1", "采购交易系统", "供应商"),
-]
-EXTRA_ACCOUNTS = [
-    ("zhaoliu", "采购交易系统", "承办部门主任"),
-    ("libai", "采购交易系统", "分管院领导"),
-    ("bailu", "采购交易系统", "采购执行部门主任"),
-    ("baiqi", "采购交易系统", "医院办公室主任"),
-    ("fgld", "采购交易系统", "分管领导"),
-    ("fgyld", "采购交易系统", "分管院领导"),
-    ("sjyj", "纪检监察平台", "审计员"),
-    ("sjbzr", "纪检监察平台", "审计部主任"),
-    ("ybjcsgys2", "采购交易系统", "供应商"),
-    ("ybjcsgys3", "采购交易系统", "供应商"),
-    ("cy-zj1", "采购交易系统", "专家"),
-]
+# 账号检查：(账号, 平台, 期望角色关键字)；账号来源见 core/env_profile.py
+# （优先 fixtures/accounts.local.json，其次 HP_ACCOUNT_<ROLE>，最后内置值）
+from core.env_profile import accounts as _flow_accounts  # noqa: E402
+from core.env_profile import extra_accounts as _extra_accounts  # noqa: E402
+
+_FLOW = _flow_accounts()
+CORE_ROLES = ("applicant", "supervisor", "supplier1")
+CORE_ACCOUNTS = [_FLOW[r] for r in CORE_ROLES if r in _FLOW]
+EXTRA_ACCOUNTS = [_FLOW[r] for r in _FLOW if r not in CORE_ROLES] + list(_extra_accounts().values())
 
 
 def record(name: str, status: str, detail: str = "", hint: str = "") -> None:

@@ -1,10 +1,35 @@
-"""环境账号配置：local（本地栈）/ online（线上 172.16.29.215）。
+"""环境账号配置：内置 local / online 两套，可被本地文件和环境变量覆盖。
 
-只存账号名/平台/角色关键字，不存密码（密码从环境变量/`.env.local` 读取）。
+优先级（高 → 低）：
+
+1. 环境变量 ``HP_ACCOUNT_<ROLE>``（只覆盖账号名，如 ``HP_ACCOUNT_DIRECTOR=somelogin``）
+2. 账号文件 ``fixtures/accounts.local.json``（gitignored；换一套账号只改这个文件）
+3. 内置 ``LOCAL_ACCOUNTS`` / ``ONLINE_ACCOUNTS``
+
+只存账号名 / 平台 / 角色关键字，**不存密码**（密码从环境变量或 ``.env.local`` 读取）。
+
+角色键（applicant / director / …）是自动化内部的键，**不是系统的角色码**；
+真正和系统对齐的是「平台文案」和「角色显示名关键字」（见 ``core/session.select_platform``）。
+换环境时角色键不用改，改账号、密码、地址即可；角色显示名不同时用
+``scripts/probe_accounts.py`` 打印真实角色名再回填。
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
+
+from core.config import PACKAGE_ROOT
+
+ACCOUNTS_FILE = PACKAGE_ROOT / "fixtures" / "accounts.local.json"
+ACCOUNTS_EXAMPLE = PACKAGE_ROOT / "fixtures" / "accounts.example.json"
+
+# 流程编排用到的 16 个角色（run_full_chain 会按这些键建会话）
+FLOW_ROLES = (
+    "applicant", "supervisor", "director", "auditor", "auditDirector", "finance",
+    "hpAuditDirector", "procurementDirector", "jjjcDirector", "officeDirector",
+    "deptLeader", "viceLeader", "vicePresident", "supplier1", "supplier2", "supplier3",
+)
 
 LOCAL_ACCOUNTS = {
     "applicant": ("cbbm1", "采购交易系统", "承办部门经办"),
@@ -39,16 +64,98 @@ ONLINE_ACCOUNTS = {
     "deptLeader": ("libai", "采购交易系统", "承办部门分管院领导"),
     "viceLeader": ("fgld", "采购交易系统", "分管领导"),
     "vicePresident": ("fgyld", "采购交易系统", "分管院领导"),
-    # 线上供应商测试账号（与本地一致的团队测试账号，密码见 .env.local 的 HP_PASSWORD_YBJCSGYS*）
+    # 线上供应商测试账号（与本地同一套团队账号，密码见 .env.local 的 HP_PASSWORD_YBJCSGYS*）
     "supplier1": ("ybjcsgys1", "采购交易系统", "供应商"),
     "supplier2": ("ybjcsgys2", "采购交易系统", "供应商"),
     "supplier3": ("ybjcsgys3", "采购交易系统", "供应商"),
 }
+
+# 不参与流程编排、只用于自检的账号（env_check 会逐个登录）
+EXTRA_ACCOUNTS = {"expert": ("cy-zj1", "采购交易系统", "专家")}
 
 
 def environment() -> str:
     return os.environ.get("HP_ENV", "local").strip().lower() or "local"
 
 
-def accounts() -> dict:
-    return ONLINE_ACCOUNTS if environment() == "online" else LOCAL_ACCOUNTS
+def accounts_file() -> Path:
+    """账号文件路径；可用 HP_ACCOUNTS_FILE 指向别处。"""
+    override = (os.environ.get("HP_ACCOUNTS_FILE") or "").strip()
+    return Path(override) if override else ACCOUNTS_FILE
+
+
+def _parse_spec(role: str, spec) -> tuple[str, str, str] | None:
+    """支持 {"username","platform","role"} 和 ["账号","平台","角色关键字"] 两种写法。"""
+    if isinstance(spec, dict):
+        username = str(spec.get("username") or "").strip()
+        platform = str(spec.get("platform") or "").strip()
+        keyword = str(spec.get("role") or spec.get("role_keyword") or "").strip()
+    elif isinstance(spec, (list, tuple)) and len(spec) == 3:
+        username, platform, keyword = (str(x).strip() for x in spec)
+    else:
+        return None
+    if not (username and platform and keyword):
+        print(f"[账号] 忽略配置不完整的角色 {role}（需要 username/platform/role 三项）")
+        return None
+    return username, platform, keyword
+
+
+def load_accounts_file() -> dict[str, tuple[str, str, str]]:
+    """读取账号文件；文件不存在返回空字典（不报错，回落内置值）。"""
+    path = accounts_file()
+    if not path.exists():
+        return {}
+    try:
+        # utf-8-sig：Windows 记事本/PowerShell 写出的 JSON 常带 BOM，不能因此读失败
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[账号] 读取 {path.name} 失败，改用内置账号：{exc}")
+        return {}
+    roles = data.get("roles") if isinstance(data, dict) else None
+    if not isinstance(roles, dict):
+        print(f"[账号] {path.name} 缺少 roles 对象，改用内置账号")
+        return {}
+    parsed: dict[str, tuple[str, str, str]] = {}
+    for role, spec in roles.items():
+        if role.startswith("_"):
+            continue
+        item = _parse_spec(role, spec)
+        if item:
+            parsed[role] = item
+    return parsed
+
+
+def _overlaid(base: dict[str, tuple[str, str, str]],
+              wanted: tuple[str, ...] | None = None) -> dict[str, tuple[str, str, str]]:
+    file_roles = load_accounts_file()
+    merged = dict(base)
+    for role, spec in file_roles.items():
+        if wanted is None or role in wanted:
+            merged[role] = spec
+    for role in list(merged):
+        env_user = (os.environ.get(f"HP_ACCOUNT_{role.upper()}") or "").strip()
+        if env_user:
+            merged[role] = (env_user, merged[role][1], merged[role][2])
+    if wanted is not None:
+        merged = {role: merged[role] for role in wanted if role in merged}
+    return merged
+
+
+def accounts() -> dict[str, tuple[str, str, str]]:
+    """流程编排用的 16 个角色，按 FLOW_ROLES 顺序返回。"""
+    base = ONLINE_ACCOUNTS if environment() == "online" else LOCAL_ACCOUNTS
+    return _overlaid(base, FLOW_ROLES)
+
+
+def extra_accounts() -> dict[str, tuple[str, str, str]]:
+    """仅自检用的账号（如专家评委）。"""
+    file_roles = load_accounts_file()
+    merged = dict(EXTRA_ACCOUNTS)
+    for role, spec in file_roles.items():
+        if role not in FLOW_ROLES:
+            merged[role] = spec
+    for role in list(merged):
+        env_user = (os.environ.get(f"HP_ACCOUNT_{role.upper()}") or "").strip()
+        if env_user:
+            merged[role] = (env_user, merged[role][1], merged[role][2])
+    return merged

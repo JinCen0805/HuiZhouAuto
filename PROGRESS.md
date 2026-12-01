@@ -406,3 +406,25 @@
   3 竞争谈判 `FW-YWB-CG20260150`/`EP-20261210` A6、4 唯一来源 `FW-YWB-CG20260151`/`EP-20261211` A6、
   7 议价 `FW-YWB-CG20260152`/`EP-20261212` A7、7 比价 `FW-YWB-CG20260153`/`EP-20261213` A7；
   报告目录 `reports/UI自动化-20261201-M{1,2,3,4,7Y,7B}-V01/`。
+
+## 2026-12-02 账号配置外部化（为切生产环境做准备）
+
+- 背景：准备切生产，16 个账号全都要换；原先账号散在 4 处（`core/env_profile.py` 两份字典、
+  `scripts/env_check.py` 两份清单、`flows/s10_review.py` 与 `pages/survey_result.py` 写死 `"zhaoliu"`），
+  换一套账号要改多个文件，漏一处就是"角色选不到/401"。
+- 新增账号配置文件 `automation_py/fixtures/accounts.local.json`（已 gitignore）+ 模板
+  `fixtures/accounts.example.json`（入库）。优先级：`HP_ACCOUNT_<角色键>` > 账号文件 > 内置值；
+  角色值支持对象和三元数组两种写法；文件带 UTF-8 BOM 也能读（Windows 记事本/PowerShell 常见）。
+- `core/env_profile.py`：新增 `accounts_file()` / `load_accounts_file()` / `extra_accounts()`，
+  `FLOW_ROLES` 固定 16 个流程角色（顺序稳定）；`expert`（专家评委）归入 extra，不参与流程编排。
+- `scripts/env_check.py`：账号清单改为从配置读取（自检项 40 → 43）。
+- `pages/survey_result.py` / `flows/s10_review.py`：主任账号不再写死 `"zhaoliu"`，
+  改为取配置里的 `director`。
+- 新增只读探针 `scripts/probe_accounts.py`：打印「角色键 → 账号 → 平台 → 期望角色 → 实际角色」，
+  角色不匹配时列出该平台可选角色名；`--list-roles` 登录后列可用角色；
+  **指向非本地环境时默认拒绝执行**，需显式 `--allow-online`（防止误触生产）。
+- 文档：`docs/环境切换.md` §3 重写，新增「3.1 切换到生产环境（账号迁移步骤）」。
+- 验证（**全部本地，未触碰线上**）：单测 33 passed；全量 `pytest -q` 68 passed / 3 skipped；
+  `env_check.py` PASS 43 / WARN 0 / FAIL 0；`probe_accounts.py` 17 个账号全部登录且角色匹配；
+  故意写错角色名能报出该平台可选角色；全链「UI自动化-20261202-账号配置验证」到采购中
+  （S13 等论证 297.3s，0 次重试），报告目录 `reports/UI自动化-20261202-M2-ACCT/`。
