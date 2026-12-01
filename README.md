@@ -45,18 +45,21 @@ python -m playwright install chromium
 
 说明：
 
-- 之后所有命令都在**已激活 `.venv` 的窗口**里执行；不想激活就把 `python` 换成
-  `D:\Desktop\HuiZhouAuto\automation_py\.venv\Scripts\python.exe`。
-- `.venv/` 已被 Git 忽略，不要提交；换机器/重装时重跑上面三条即可。
-- 浏览器默认用 Playwright 装的那个；要固定用某个已装好的 Chrome，设置
-  `$env:HP_CHROMIUM='C:\...\chrome.exe'`（路径不存在会直接报错，不会静默回落）。
-- PowerShell 提示“禁止运行脚本”时先执行：
-  `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`。
+- **为什么要激活**：执行 `.\.venv\Scripts\Activate.ps1` 后，命令行提示符前面会出现 `(.venv)`，
+  这时 `python` 才是项目自己的那个解释器。**每开一个新窗口都要重新激活一次。**
+- **不想激活也可以**：把命令里的 `python` 直接换成 `.\.venv\Scripts\python.exe`，
+  例如 `.\.venv\Scripts\python.exe scripts\env_check.py`，效果完全一样。
+- **`.venv/` 不要提交**：它已被 Git 忽略；换电脑或重装时，把本节命令重跑一遍即可。
+- **浏览器**：默认用 `python -m playwright install chromium` 装的那个。想改用本机已装的 Chrome，
+  先设置 `$env:HP_CHROMIUM='C:\Program Files\Google\Chrome\Application\chrome.exe'`；
+  这个路径写错会直接报错，不会悄悄换成别的浏览器。
+- **提示"禁止运行脚本"**：Windows 默认策略会拦住 `Activate.ps1`，先执行
+  `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 即可（只对当前窗口生效）。
 
 ## 4. 配置账号密码
 
 ```powershell
-cd D:\Desktop\HuiZhouAuto\automation_py
+cd HuiZhouAuto\automation_py
 Copy-Item .env.local.example .env.local
 ```
 
