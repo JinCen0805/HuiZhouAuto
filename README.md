@@ -163,34 +163,6 @@ cd HuiZhouAuto\automation_py
 **真实可选的角色名**，照着改账号文件里的 `role` 即可。指向非本地环境时默认拒绝执行，
 需要显式加 `--allow-online`（防止误触生产）。
 
-### 4.5 三样东西是怎么串起来的
-
-命令行的 `HP_ENV_FILE`、环境文件里的 `HP_ACCOUNTS_FILE`、账号 json、密码，是这样一层层串起来的：
-
-```
-① 命令行（PowerShell 窗口里）
-   $env:HP_ENV_FILE = "D:\...\.env.prod"
-        │ 程序读这个文件
-        ▼
-② .env.prod 里的这一行
-   HP_ACCOUNTS_FILE=D:\...\fixtures\accounts.prod.json
-        │ 程序读这个 json
-        ▼
-③ accounts.prod.json 里的
-   "applicant": { "username": "cbbm1", ... }
-        │ 由账号名推出密码键
-        ▼
-④ 回到 .env.prod 里取
-   HP_PASSWORD_CBBM1=密码
-```
-
-要点：
-
-- **第 ② 步不是隐式约定**，就是你在环境文件里明写的一行；写哪个路径就读哪个 json。
-- 不写 `HP_ACCOUNTS_FILE` 时，默认读 `fixtures/accounts.local.json`（所以本地那个文件可以不写这行）。
-- 密码键名必须和 json 里的 `username` 对得上：`HP_PASSWORD_` + 账号名大写 + `-` 换 `_`。
-  不确定就执行 `python scripts/probe_accounts.py --print-password-keys`。
-
 ## 5. 切换到线上 / 生产环境
 
 **写在哪**：写在 **PowerShell 窗口里**，是一条命令，不是写进某个文件：
