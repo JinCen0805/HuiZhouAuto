@@ -8,7 +8,10 @@
 > **架构约定（2026-11-29 起）：纯 UI。**
 > 登录、业务操作、状态断言、审批待办定位**全部通过页面完成**，自动化主链**不直调任何业务接口**
 > （`BrowserSession.api()` 会直接抛错，防止链路里偷偷调接口）。`api/` 下只保留结果核对工具
-> 用的只读封装。本文以线上测试环境为例；环境准备与切换见 `docs/环境切换.md`。
+> 用的只读封装。
+>
+> **同一套代码可以跑本地 / 测试 / 生产，靠环境变量切换**（见 §4、§5）；
+> 切换的完整细节与限制见 `docs/环境切换.md`。
 
 ## 1. 关键特性
 
@@ -25,7 +28,9 @@
 ## 2. 运行前提
 
 - Windows 10/11，本机已安装 Python 3.12+（只用来创建项目虚拟环境，脚本本身跑在 `.venv` 里）；
-- 能访问测试环境（如 `http://172.16.29.215`），并具备各角色测试账号；
+- **能访问其中一套环境**：
+  - 本地：本机全栈已启动（`D:\Desktop\HuiZhouProject\start-local-project.cmd`，入口 `http://127.0.0.1`）；
+  - 测试 / 生产：能访问对应地址，并具备各角色账号（见 §4）；
 - 浏览器由 Playwright 安装（`python -m playwright install chromium`），也可用 `HP_CHROMIUM` 指定已有的 Chrome。
 
 ## 3. 安装
@@ -61,14 +66,17 @@ python -m playwright install chromium
 
 ## 4. 配置账号与密码
 
-账号和密码**都不写在代码里**，全部放在 `automation_py` 下的两个地方：
+账号和密码**都不写在代码里**，一个环境配一套文件（环境数量不限，见 §4.2）：
 
-| 放什么 | 文件 | 是否入库 |
+| 放什么 | 文件（以生产为例） | 是否入库 |
 |---|---|---|
-| 账号（16 个角色） | `fixtures/accounts.local.json`（本地/测试）、`fixtures/accounts.prod.json`（生产） | 否（gitignore） |
-| 地址 + 密码 | `.env.local`（本地）、`.env.prod`（生产） | 否（gitignore） |
+| 账号（16 个角色） | `fixtures/accounts.prod.json` | 否（gitignore） |
+| 地址 + 密码 | `.env.prod` | 否（gitignore） |
 
 **一个环境一套文件**，所以就算两个环境用同名账号（比如都叫 `cbbm1`）、密码不同，也不会冲突。
+
+> 下文命令默认 **`.venv` 已激活**（§3）；没激活就把 `python` 换成
+> `.\.venv\Scripts\python.exe`。
 
 ### 4.1 本地（最小配置）
 
@@ -131,7 +139,7 @@ HP_PASSWORD_ZHAOLIU=密码
 - 等号两边**不要加空格**：`HP_ENV=online` 对，`HP_ENV = online` 会读错；
 - 尖括号是占位符，必须换成真实地址；
 - 这些文件都已被 gitignore，**不要提交，也不要把密码贴到文档/聊天/日志里**；
-- 不确定密码键名时，用下面第 4.4 步的命令直接打印出来。
+- 不确定密码键名时，用 §4.4 的命令直接打印出来。
 
 ### 4.3 环境判定规则（重要）
 
@@ -155,8 +163,8 @@ is_local = (HP_ENV != "online") and 地址是 127.0.0.1 或 localhost
 
 ```powershell
 cd HuiZhouAuto\automation_py
-.\.venv\Scripts\python.exe scripts\probe_accounts.py --print-password-keys   # 打印要填的密码键名
-.\.venv\Scripts\python.exe scripts\probe_accounts.py                        # 逐个登录并核对角色
+python scripts\probe_accounts.py --print-password-keys   # 打印要填的密码键名
+python scripts\probe_accounts.py                        # 逐个登录并核对角色
 ```
 
 第二条会输出「角色键 → 账号 → 平台 → 期望角色 → 实际角色」；有 `[失败]` 时它会列出该平台
@@ -174,7 +182,7 @@ cd D:\Desktop\HuiZhouAuto\automation_py
 $env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.prod"
 
 # 再跑脚本，这个窗口内都生效
-.\.venv\Scripts\python.exe scripts\env_check.py
+python scripts/env_check.py
 ```
 
 **为什么要写**：程序默认只认识 `.env.local` 一个文件，它没法自己判断
@@ -214,7 +222,9 @@ python scripts/env_check.py          # 环境/服务自检（工具脚本，走�
 python -m pytest -q tests/smoke      # 页面冒烟（纯 UI 登录 + 16 个页面渲染）
 ```
 
-## 6. 跑数流程（线上）
+## 6. 跑数流程（本地 / 测试 / 生产通用）
+
+先用 §5 切好环境；对非本地环境写数据前，还要 `HP_ALLOW_ONLINE_WRITES=1`。
 
 `run_full_chain.py` 一次只跑一条采购申请，跑完退出；多条请按顺序重复执行（**不要并发**）。
 
@@ -225,7 +235,7 @@ python scripts/env_check.py
 # 2) 跑前预检（只读）：名字未被占用、兼容预算计划够用、经办人在候选里
 python scripts/probe_online_precheck.py --plan-count 3 --name "医院检验试剂及配套耗材年度框架采购项目"
 
-# 3) 执行全链（每条约 8~9 分钟）
+# 3) 执行全链（每条约 12 分钟，见下方说明）
 python scripts/run_full_chain.py `
   --project-name "医院检验试剂及配套耗材年度框架采购项目" `
   --purchase-method 1 --plan-count 3
@@ -238,8 +248,8 @@ python scripts/verify_online_result.py --code "<申请单号>" --expect-method 1
 > 下的 `report.json` / `report.html` 和运行输出为准。
 
 默认行为：承办干事 `cbbm1`，采购执行经办人“采购办经办人”，失败重试 1 次。
-每条全链约 **8~9 分钟**（纯 UI 需逐个账号走登录页），其中约 3~4 分钟是业务等待
-（调研征集截止、论证开始时间、执行项目审批完成同步）。
+每条全链约 **12 分钟**（纯 UI 需逐个账号走登录页），其中约 **6 分钟是业务等待**
+（调研征集截止约 1 分钟、论证开始时间约 5 分钟、执行项目审批完成同步 1~3 分钟）。
 
 ### 常用参数
 
@@ -249,7 +259,7 @@ python scripts/verify_online_result.py --code "<申请单号>" --expect-method 1
 | `--purchase-method` | 采购方式：1/2/3/4/7 | 2 比选采购 |
 | `--in-hospital-price-type` | 方式 7 的议比价方式：1 院内议价，2 院内比价 | 1 |
 | `--uniqueness-attachment` | 方式 4 的唯一性论证会议纪要 PDF | 内置示例文件 |
-| `--applicant` | 承办干事账号 | `cbbm1` |
+| `--applicant` | 承办干事账号 | 取账号配置里的 `applicant`（内置 `cbbm1`） |
 | `--handler` | 采购执行经办人姓名或账号 | 采购办经办人 |
 | `--run-id` | 运行编号，同时决定报告目录 | 自动生成 |
 | `--plan-count` | 一条申请单使用的预算计划数；>1 时走“组合发起”并生成对应子包 | 1 |
@@ -261,6 +271,8 @@ python scripts/verify_online_result.py --code "<申请单号>" --expect-method 1
 | `--headed` | 显示浏览器窗口（调试） | 不显示 |
 
 ## 7. 按采购类型运行
+
+> 下列命令本地 / 测试 / 生产通用，运行前先按 §5 切好环境（本地不用切）。
 
 ```powershell
 # 1 委托采购
@@ -311,8 +323,8 @@ python scripts/run_full_chain.py --plan-count 3 --purchase-method 2 `
 运行中以下步骤较慢或会自动重试，属正常现象：
 
 - S06 完善调研信息：偶发首次保存未生效，编排会自动重试；
-- S10 资格性审查：必须等调研征集截止；
-- S13 线下论证：必须等论证开始时间到达；
+- S10 资格性审查：必须等调研征集截止（约 1 分钟）；
+- S13 线下论证：必须等论证开始时间到达（规划时留 5 分钟余量，故约 5 分钟）；
 - S16 审计：打开 OnlyOffice 编辑器真实保存报告；
 - S20 执行申请：执行项目 A4→A6 由同步任务推进，可能滞后 1~3 分钟（脚本轮询等待）。
 
@@ -340,10 +352,11 @@ python scripts/run_full_chain.py --from S19 --request-code FW-YWB-CG20260108 `
 - **项目名称唯一**：名称已存在（含草稿）时 S01 会直接拦截，不会重复建单；
 - **不要并发**：全链共用同一批审批账号与待办，并发会串单；
 - **不要同时手工操作同一账号**：共享会话可能被顶掉（登录态失效会报菜单/元素找不到）；
-- `HP_ALLOW_ONLINE_WRITES=1` 表示允许在线上测试环境创建/推进真实业务数据，确认授权后再设置；
+- `HP_ALLOW_ONLINE_WRITES=1` 表示允许在**非本地环境（测试 / 生产）**创建/推进真实业务数据，
+  确认授权后再设置；生产环境建议先不设，只跑只读检查；
 - 页面状态文案是唯一断言依据，被测前端升级后先跑 `pytest -q tests/smoke` 复验；
-- 线上测试数据不会自动清理；如需清理请联系环境管理员；
-- 密码只放在 `.env.local` 或环境变量中，禁止写入代码、文档、日志。
+- 测试/生产数据不会自动清理；如需清理请联系环境管理员；
+- 密码只放在环境配置文件（`.env.*`，见 §4）或环境变量中，禁止写入代码、文档、日志。
 
 ## 11. 常见问题
 
@@ -363,13 +376,15 @@ python scripts/run_full_chain.py --from S19 --request-code FW-YWB-CG20260108 `
 ```text
 HuiZhouAuto/
 ├─ automation_py/            # 自动化代码与入口
-│  ├─ core/                  # 配置、纯 UI 登录会话、验证码 OCR、浏览器、断言、报告
+│  ├─ core/                  # 配置、纯 UI 登录会话、验证码 OCR、浏览器、账号配置、断言、报告
 │  ├─ api/                   # 只读接口封装（仅供 env_check/预检/核对工具脚本）
 │  ├─ pages/                 # PageObject（按模块拆分）
 │  ├─ flows/                 # S01~S20 流程编排 + ui_state（列表状态文案）
 │  ├─ tests/                 # unit / smoke / flows（pytest）
-│  ├─ fixtures/files/        # 测试附件（纪要、论证报告等）
-│  ├─ scripts/               # 全链入口、环境自检、跑前预检、跑后核对等工具脚本
+│  ├─ fixtures/              # 测试附件 + 账号模板 accounts.example.json
+│  ├─ scripts/               # 全链入口、环境自检、账号探针、预检、核对等工具脚本
+│  ├─ .env.local.example     # 环境配置模板（复制为 .env.local / .env.prod …）
+│  ├─ .venv/                 # 项目虚拟环境（gitignore）
 │  └─ reports/               # 运行报告（gitignore）
 ├─ docs/                     # 环境切换、采购方式、已知限制、环境修复手册
 ├─ analysis/                 # 流程分析、开发计划、技术方案
