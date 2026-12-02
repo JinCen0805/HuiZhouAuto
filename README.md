@@ -29,7 +29,7 @@
 
 - Windows 10/11，本机已安装 Python 3.12+（只用来创建项目虚拟环境，脚本本身跑在 `.venv` 里）；
 - **能访问其中一套环境**：
-  - 本地：本机全栈已启动（`D:\Desktop\HuiZhouProject\start-local-project.cmd`，入口 `http://127.0.0.1`）；
+  - 本地：本机已被控系统全栈（启动方式见 `docs/环境切换.md` §1.1，默认入口 `http://127.0.0.1`）；
   - 测试 / 生产：能访问对应地址，并具备各角色账号（见 §4）；
 - 浏览器由 Playwright 安装（`python -m playwright install chromium`），也可用 `HP_CHROMIUM` 指定已有的 Chrome。
 
@@ -59,7 +59,7 @@ python -m playwright install chromium
 - **换电脑或重装时**：只需重跑**第 2、3 步的 4 条命令**（建 `.venv`、激活、装依赖、装浏览器）；
   第 1 步的 `git clone` 只有第一次需要。代码已经更新时也不必重新 clone。
 - **浏览器**：默认用 `python -m playwright install chromium` 装的那个。想改用本机已装的 Chrome，
-  先设置 `$env:HP_CHROMIUM='C:\Program Files\Google\Chrome\Application\chrome.exe'`；
+  先设置 `$env:HP_CHROMIUM='<Chrome 安装目录>\chrome.exe'`；
   这个路径写错会直接报错，不会悄悄换成别的浏览器。
 - **提示"禁止运行脚本"**：Windows 默认策略会拦住 `Activate.ps1`，先执行
   `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` 即可（只对当前窗口生效）。
@@ -109,21 +109,24 @@ notepad accounts.prod.json
 每个角色有三项：`username`（登录账号）、`platform`（平台卡片文字，要完全一致）、
 `role`（角色显示名，子串匹配）。**只改 `username` 就行**，另两项是角色名称，通常不用动。
 
-**第二步：写环境文件**。它是纯文本，不是命令，别粘到命令行执行：
+**第二步：写环境文件**。它是纯文本，不是命令，别粘到命令行执行（在 `automation_py` 目录下）：
 
 ```powershell
-notepad D:\Desktop\HuiZhouAuto\automation_py\.env.prod
+cd ..            # 回到 automation_py
+notepad .env.prod
 ```
 
 内容（把尖括号占位符换成真实值）：
 
 ```
 HP_ENV=online
-HP_BASE_URL=http://<生产地址>
-HP_ACCOUNTS_FILE=D:\Desktop\HuiZhouAuto\automation_py\fixtures\accounts.prod.json
+HP_BASE_URL=http://<环境地址>
+HP_ACCOUNTS_FILE=fixtures\accounts.prod.json
 HP_PASSWORD_CBBM1=密码
 HP_PASSWORD_ZHAOLIU=密码
 ```
+
+`HP_ACCOUNTS_FILE` 用相对路径（相对运行目录 `automation_py`）或绝对路径都行。
 
 每行含义：
 
@@ -176,17 +179,17 @@ python scripts\probe_accounts.py                        # 逐个登录并核对�
 **写在哪**：写在 **PowerShell 窗口里**，是一条命令，不是写进某个文件：
 
 ```powershell
-cd D:\Desktop\HuiZhouAuto\automation_py
+cd automation_py        # 仓库根目录下
 
 # 先切换（写在跑脚本之前）
-$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.prod"
+$env:HP_ENV_FILE = ".\.env.prod"
 
 # 再跑脚本，这个窗口内都生效
 python scripts/env_check.py
 ```
 
-**为什么要写**：程序默认只认识 `.env.local` 一个文件，它没法自己判断
-`http://172.16.29.215` 是测试还是生产，所以必须由这个变量告诉它读哪一份配置。
+**为什么要写**：程序默认只认识 `.env.local` 一个文件，它没法自己判断一个远程地址
+属于测试还是生产，所以必须由这个变量告诉它读哪一份配置。
 
 **三个特性**：
 
@@ -200,10 +203,10 @@ python scripts/env_check.py
 
 ```powershell
 # 线上测试
-$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.online"
+$env:HP_ENV_FILE = ".\.env.online"
 
 # 生产
-$env:HP_ENV_FILE = "D:\Desktop\HuiZhouAuto\automation_py\.env.prod"
+$env:HP_ENV_FILE = ".\.env.prod"
 
 # 回本地（不设这个变量就是本地）
 Remove-Item Env:HP_ENV_FILE -ErrorAction SilentlyContinue
@@ -287,7 +290,7 @@ python scripts/run_full_chain.py --purchase-method 3 --project-name "医院智�
 # 4 唯一来源谈判采购（正式测试请传真实会议纪要）
 python scripts/run_full_chain.py --purchase-method 4 `
   --project-name "医院中心供氧系统维保及配件更换项目" `
-  --uniqueness-attachment "D:\附件\唯一性论证会议纪要.pdf"
+  --uniqueness-attachment "fixtures\files\唯一性论证会议纪要.pdf"
 
 # 7 院内议价（议比价方式=1）/ 院内比价（=2）
 python scripts/run_full_chain.py --purchase-method 7 --in-hospital-price-type 1 `
