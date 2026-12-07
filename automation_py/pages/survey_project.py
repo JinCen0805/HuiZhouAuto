@@ -69,9 +69,35 @@ class SurveyProjectPage:
         click_row_event(self.page, self.frame, project_name, "edit")
         return browser_helpers.get_frame(self.page, EDIT_URL_PATTERN)
 
+    def wait_edit_ready(self, edit_frame, project_name: str = "", timeout_ms: int = 30000) -> str:
+        """等「完善调研信息」弹窗的 getOneById 详情回填完成，再开始填表。
+
+        详情回调会整体覆盖表单（`fillFormByIdName` + 单独覆盖 handlerPhone + 重建评审指标），
+        若在回填前填表，晚到的回调会把「联系电话/项目概况」等清空，点保存被前端校验拦住
+        （提示「请填写联系电话」），弹窗不关闭、列表也不会出现「编辑公告」。
+        本地响应通常在填表前就回填完，线上网络慢时（实测详情回调晚于弹窗出现约 130ms）必现。
+        返回详情里的项目名称。
+        """
+        edit_frame.wait_for_function(
+            """() => {
+                const el = document.querySelector("[idname='projectName']");
+                return !!el && (el.value || '').trim().length > 0;
+            }""",
+            timeout=timeout_ms,
+        )
+        actual = (edit_frame.locator("[idname='projectName']").input_value() or "").strip()
+        if project_name and actual != project_name:
+            raise AssertionError(
+                f"调研信息弹窗详情与项目名称不一致：期望 {project_name!r}，实际 {actual!r}")
+        return actual
+
     def fill_edit(self, edit_frame, indicators: list[tuple[str, str, str]] | None = None,
-                  end_minutes: float = 7 * 24 * 60) -> tuple[str, str]:
-        """填写调研信息：联系电话/起止时间/概况 + 三类评审指标各至少一条；返回 (start, end)。"""
+                  end_minutes: float = 7 * 24 * 60, project_name: str = "") -> tuple[str, str]:
+        """填写调研信息：联系电话/起止时间/概况 + 三类评审指标各至少一条；返回 (start, end)。
+
+        填表前先等详情回填完成（见 `wait_edit_ready`），否则晚到的回填会覆盖已填内容。
+        """
+        self.wait_edit_ready(edit_frame, project_name)
         start, end = survey_time_window(end_minutes=end_minutes)
         edit_frame.locator("[idname='handlerPhone']").wait_for(state="visible", timeout=15000)
         edit_frame.fill("[idname='handlerPhone']", "13800138000")
@@ -98,14 +124,38 @@ class SurveyProjectPage:
         return start, end
 
     def save_edit(self) -> None:
+        """点「保存」，以编辑 iframe 关闭作为保存生效信号；未关闭时带页面提示直接报错。
+
+        早期实现只等 30s 再进列表轮询，被前端校验拦下时拿不到原因，只会看到
+        「列表未出现编辑公告」这种二手错误（线上 S06 曾因此两连败）。
+        """
         save_button = self.page.locator(".layui-layer-btn a", has_text="保存").last
         save_button.wait_for(state="visible", timeout=10000)
         save_button.click()
         # 等待编辑 iframe 关闭
         for _ in range(60):
             if not any(EDIT_URL_PATTERN in f.url for f in self.page.frames):
-                break
+                return
             self.page.wait_for_timeout(500)
+        message = self._visible_layer_message()
+        raise AssertionError(
+            "调研信息保存未生效：点击保存后编辑弹窗未关闭"
+            + (f"，页面提示：{message}" if message else "（页面无可见提示）"))
+
+    def _visible_layer_message(self) -> str:
+        """读取当前可见的 Layui 消息/弹窗文案（仅用于失败诊断）。"""
+        for selector in (".layui-layer-msg:visible",
+                         ".layui-layer-dialog:visible .layui-layer-content:visible",
+                         ".layui-layer-content:visible"):
+            try:
+                locator = self.page.locator(selector)
+                if locator.count() > 0:
+                    text = (locator.last.inner_text() or "").strip()
+                    if text:
+                        return text[:300]
+            except Exception:  # noqa: BLE001 - 诊断信息读不到不影响主流程
+                continue
+        return ""
 
     # ── S07 编辑公告 / 发布 ──────────────────────────────────
     def open_notice(self, project_name: str):

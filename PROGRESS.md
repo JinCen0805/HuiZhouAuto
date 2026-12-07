@@ -504,3 +504,33 @@
 - 已知残留风险（未改代码）：S11 断点续跑/重试时「已抽/应抽」按新「已确认口径」展示，
   叠加满额闸可能出现新的跳过/拦截分支；需要时再单独实测（本次六条全链均为全新单，不受影响）。
 
+## 2026-12-07 线上跑数 S06 失败根因与修复（v2 分支）
+
+- 现象：dev1（`HP_ENV_FILE=.env.dev1` / `http://172.16.29.215`）跑方式 1（`--plan-count 3`，一条三子包），
+  S01/S04/S05 通过后 S06 连续两次失败「保存调研信息后列表未出现“编辑公告”（信息未完善）（60s）」，
+  申请单 `FW-YWB-CG20260138` 停在 `status=7 待调研`（报告 `reports/UI自动化-20261207-142150-sva/`）。
+- 只读诊断（线上只读，未写数据）：
+  1. 该调研项目 `state=1`、`infoComplete=0`、`modifyTime=createTime`，列表行只有「查看/完善信息」→ 保存未生效；
+  2. 线上 `surveyProject/{list.js,edit.html}` 与本地逐字节一致（仅换行差异），排除前端版本差异；
+  3. 按自动化同样顺序复现「打开编辑弹窗→填表→只调用页面自身 `validateRequired()`」：
+     `getOneById` 详情回调晚于弹窗出现约 130ms，回填把「联系电话/项目概况」覆盖为空，
+     校验返回「请填写联系电话」→ 保存被前端拦住、弹窗不关闭；30s 等 iframe 关闭 + 60s 等列表
+     ≈ 实测 96～98s，与报告时长吻合；
+  4. 线上响应比本地慢（本地详情回调几毫秒内到），因此本地一直没暴露、线上今天必现。
+- 修复（`pages/survey_project.py`）：
+  - 新增 `SurveyProjectPage.wait_edit_ready`（等 `[idname=projectName]` 有值并核对项目名），
+    `fill_edit` 填表前先调用；`flows/s06_survey_info.py` 传入项目名；
+  - `save_edit` 改为「点击保存后 iframe 未关闭即失败」，并把可见 Layui 提示一起抛出
+    （原来静默等 30s 再报“列表未出现编辑公告”，拿不到真实原因）。
+- 验证：
+  - 线上只读复核（不点保存）：修复顺序下 `handlerPhone=13800138000`、三类评审指标 3 行、
+    `validateRequired()` 返回空串；旧顺序返回「请填写联系电话」；
+  - 本地：`env_check.py` PASS 43 / WARN 0 / FAIL 0；`pytest -q tests/unit` 41 passed；
+    全量 `pytest -q` **76 passed / 3 skipped（262.67s）**；
+    方式 2 全链 `UI自动化-20261207-M2-S06FIX`：success / **采购中**
+    （申请单 GC-YWB-CG20260047，S06 7.9s、S13 301s，0 次重试）。
+- 待跟进：线上失败单 `FW-YWB-CG20260138`（status=7，三子包已建）可用
+  `--from S06 --request-code FW-YWB-CG20260138 --project-name "医院院内绿化养护服务采购项目"` 续跑，
+  或换新单重跑；注意 `--resume` 只按 `UI自动化-` 前缀找单，自定义项目名时不会命中。
+  线上跑数按 AGENTS 约定把输出重定向到 `reports/{runId}/console.log`，便于复盘。
+

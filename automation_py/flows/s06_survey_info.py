@@ -19,7 +19,8 @@ def s06_survey_info(session, ctx: dict) -> dict:
                 "调研项目列表未出现“完善信息/编辑”操作")
 
     edit_frame = page.open_edit(ctx["project_name"])
-    start, end = page.fill_edit(edit_frame, end_minutes=ctx.get("survey_end_minutes", 7 * 24 * 60))
+    start, end = page.fill_edit(edit_frame, end_minutes=ctx.get("survey_end_minutes", 7 * 24 * 60),
+                                project_name=ctx["project_name"])
     page.save_edit()
     ctx["survey_end_time"] = end
 
