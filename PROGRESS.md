@@ -575,4 +575,7 @@
 - 续跑入口顺带修好两处（同日）：`--resume --request-code` 不再先按 `UI自动化-` 前缀搜（自定义中文项目名会被
   搜成空表）；`open_applications_tab()` 改为「有行或已显示暂无数据」都算渲染完成（`wait_table_settled`），
   避免上一次搜空后按单号再搜必然超时。
+- 编排日志改为行缓冲（`scripts/run_full_chain.py`）：管道 / `Tee-Object` 下 `console.log` 边跑边写。
+  此前 Python 对管道是块缓冲，一条 11 分钟的全链期间看不到任何进度（日志只在结束时落盘），
+  排查时只能靠 CPU/进程间接判断；实测 3 秒探针首行已即时落盘，`--help` 退出码 0。
 
