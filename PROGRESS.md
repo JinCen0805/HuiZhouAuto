@@ -566,4 +566,13 @@
   - 全量 `pytest -q`：**79 passed / 3 skipped（263.26s）**。
 - 待跟进：线上需重跑确认 S01→S04→S05 行为；`D:\Desktop\HZonline` 22:06 同步的这批改动还涉及
   S13/S16/S18 相关前端（surveyArgument、auditManagement、purchaseAudit 等），锚点尚未逐页复核。
+- 续跑既有单实测（`reports/UI自动化-20261207-RESUME02`）：续跑解析正确（`待分包` → S04），但 S04 被
+  线上环境卡住：**纪检服务后端仍是旧版**，监察项目列表对 `status=8` 且无监督员的单显示「未到分配阶段」。
+  只读核对（`/jjjc/supervise/projectPageList`，未写数据）：本单 `requestStatus=8 / supervisionStatus=未到分配阶段`；
+  另有 `requestStatus=22` 的单仍显示「待分配」且未被纠正为 8 —— 说明部署中没有新 mapper 的
+  `completed_at` 口径，`advanceSkippedSupervisorAssignments()`（22→8）也未生效。
+  已确认 HP 侧写入了 `completed_at`（HP page 接口返回非空），因此是纪检侧未随本次发布升级，不是自动化问题。
+- 续跑入口顺带修好两处（同日）：`--resume --request-code` 不再先按 `UI自动化-` 前缀搜（自定义中文项目名会被
+  搜成空表）；`open_applications_tab()` 改为「有行或已显示暂无数据」都算渲染完成（`wait_table_settled`），
+  避免上一次搜空后按单号再搜必然超时。
 

@@ -2,7 +2,13 @@
 from __future__ import annotations
 
 from core import browser as browser_helpers
-from pages.common import click_row_event, find_row_by_text, js_click, wait_table_rows
+from pages.common import (
+    click_row_event,
+    find_row_by_text,
+    js_click,
+    wait_table_rows,
+    wait_table_settled,
+)
 
 MODULE_URL = "/HospitalProcurement/view/procurementApply/list.html"
 MENU_ID = "0000006000001"
@@ -222,7 +228,8 @@ class ProcurementApplyPage:
             js_click(tab)  # 原生 click：页签容器被外层隐藏时也能切换
         self.frame.locator("#applicationTable + .layui-table-view").first.wait_for(
             state="visible", timeout=15000)
-        wait_table_rows(self.frame)
+        # 允许空表：上一次搜索无结果时列表会停在「暂无数据」，按单号再搜不应被判超时
+        wait_table_settled(self.frame, allow_empty=True)
 
     def open_launch_tab(self) -> None:
         """切回“发起采购申请”页签（默认）。"""

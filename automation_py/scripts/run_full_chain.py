@@ -128,7 +128,9 @@ def main() -> int:
                 ctx["bid_evaluation_form"] = args.bid_evaluation_form
             if args.request_code:
                 ctx["request_code"] = args.request_code
-            if args.resume:
+            if args.resume and not args.request_code:
+                # 仅在没有显式申请单号时才按前缀兜底找单：显式给号时不必先搜一遍，
+                # 否则自定义中文项目名会被前缀（UI自动化-）搜成空表。
                 record = ui_state.find_request(sessions["applicant"], name_prefix="UI自动化-")
                 if record is None:
                     print("[CLI] 未找到可续跑的 UI自动化-* 申请，改为全新全链")

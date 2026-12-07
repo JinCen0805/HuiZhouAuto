@@ -18,6 +18,24 @@ def wait_table_rows(frame, timeout_ms: int = READY_TIMEOUT_MS) -> None:
     )
 
 
+def wait_table_settled(frame, timeout_ms: int = READY_TIMEOUT_MS, allow_empty: bool = True) -> None:
+    """等待“可见的”表格渲染完成：有数据行，或（allow_empty 时）已出「暂无数据」。
+
+    列表页在搜索无结果时会留下空表，「必须有行」的等待会让后续再搜（比如按申请单号续跑）
+    直接超时；这里把“渲染完成”与“有数据”分开判定。
+    """
+    frame.wait_for_function(
+        """(allowEmpty) => Array.from(document.querySelectorAll('.layui-table-view'))
+             .some(t => {
+                 if (t.offsetParent === null) return false;
+                 if (t.querySelector('tbody tr')) return true;
+                 return !!allowEmpty && !!t.querySelector('.layui-none');
+             })""",
+        arg=allow_empty,
+        timeout=timeout_ms,
+    )
+
+
 def js_click(locator, timeout_ms: int = READY_TIMEOUT_MS) -> None:
     """用元素原生 click() 触发点击（绕过 Layui 固定列遮挡/滚动抖动导致的 actionability 超时）。
 
