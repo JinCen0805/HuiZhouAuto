@@ -445,3 +445,62 @@
 - 验证（本地，未触碰线上）：单测 39 passed；全量 `pytest -q` **74 passed / 3 skipped**；
   `env_check.py` PASS 43 / WARN 0 / FAIL 0；用临时 profile 实测"设 `HP_ENV_FILE` 即同时切换
   环境/地址/密码"，且 `probe_accounts.py` 的安全闸门按新环境判定后拒绝执行。
+
+## 2026-12-07 被控系统同步后的本地验证（v2 分支）
+
+- 同步范围（12-07 14:55～14:57 fast-forward，相对 12-01 同步点）：openresty 62 提交、
+  hospital-procurement 51、db 19、procurement-execution 11、GovernmentProcurement 9、registers 6、
+  discipline-supervision 4、ebidding-business-approval 3、ebiddingnotify 3、professor 2、baseserver 2、
+  usercenter 1、datacenter 1。本地栈 16:51～17:07 已按新代码重启；OnlyOffice 容器此前 Exited，
+  验证前手动 `docker start`（18099 healthy）。
+- 代码适配（1 处）：**BT6「评标方式」口径变更**（12-02 17:46）。前端
+  `HospitalProcurement/view/businessApproval/personal/toCompletePage.js`
+  （`isBidEvaluationRequiredMethod`）与后端 `ebidding-business-approval`
+  `WorkflowServiceImpl.BID_EVALUATION_REQUIRED_METHODS`、`hospital-procurement` `ProcurementMethodEnum`
+  及契约测试 `Bt6BidEvaluationRequiredMethodsContractTest` 一致：自主采购只有**比选(2)** 需要评标方式，
+  **竞争谈判(3) 不再需要**；政采六种（0/10/11/12/13/14）全部需要。
+  原 `core/procurement_method.py` 仍把自主 3 标为需要（S19 BT6 会等一个已不存在的下拉 10s 超时）、
+  政采 11/13/14 标为不需要。已同步：`SELF_METHODS["3"].needs_bid_evaluation_form=False`、
+  `GOV_METHODS[11/13/14]=True`；单测新增两例（方式 3 不需要 / 政采六种都需要）；
+  `docs/采购方式选择.md` 同步口径。
+- 无需改代码的已核对项（选择器/文案/状态断言逐项复核，全部在位）：
+  - S11 `surveyArgument/*`：`#saveExtract`、`#condBody .cond-row`、`.cond-major-search`、
+    `.major-suggest-item[data-code]`、`.cond-count`、`#candBody input[name="cand"]`、`#pickedCount`、
+    `#savePick`、`#dialBody button[data-act="AGREE"]`、`#dialNotice`、`#closeDial` 保留；
+    抽取状态文案「待手动拨号通知」→「待人工联系」，自动化只断言「已抽名单」，不受影响；
+    `manualDial` 完成判定改「已确认口径」（`pendingCount` → `extractStatus`/`confirmedGap`），
+    实测 3 人逐个「参与」后仍落「已抽名单」（六条全链 `extract_status=2`、`dial_mode=MANUAL`、
+    `argument_mode=OFFLINE`、3 位专家）。
+  - S06/S07/S08/S10/S13（surveyProject / surveyResult / situation / result）自基线零改动，
+    S06 实测 7.9～8.0s 通过。
+  - S15（procurementRequirement 零改动）、S16（auditManagement / purchaseAudit 只有新增「审计员退回」
+    按钮、退回意见横幅与 `?v=` 版本号，既有锚点未动）、S17/S18（仅 review CSS）、S19 分配页、
+    S20（executionApply 零改动）、审批工作台/todoTaskList 均未破坏既有锚点。
+  - S01 申请页仅新增「空内容附件」上传守卫（链路不传附件）；登录页仅验证码输入框 placeholder
+    文案变化，`#username/#password/#code/#codeImg/#loginBtn` 未变。
+- 本地 DB 前置对象（只读核对，均已就绪）：`baseserver.B_organization.isFunctionalDept` 列、
+  `baseserver.JJJC_supervisorChangeLog` 表、`hospital_procurement.hp_survey_argument_continue_condition`
+  表及 `delete_user/delete_time` 列；Liquibase `20261204-001/002` 已执行（12-04/12-05）。
+- 验证（**全部本地，未触碰线上**）：
+  - `env_check.py`：PASS 43 / WARN 0 / FAIL 0（OnlyOffice 已启动）；
+  - `pytest -q tests/unit`：41 passed；全量 `pytest -q`：**76 passed / 3 skipped（265.25s）**；
+  - 六种方式全链（全新单、顺序执行、均 0 次重试、S01～S20 全绿）：
+
+    | 方式 | runId | 申请单 | 执行项目 | 结果 |
+    |---|---|---|---|---|
+    | 1 委托采购 | `UI自动化-20261207-M1-V02` | GC-YWB-CG20260039 | EP-2026129 A6 | success / 采购中（697s） |
+    | 2 比选采购 | `UI自动化-20261207-M2-V01` | HW-YWB-CG20260224 | EP-2026128 A6 | success / 采购中（686s） |
+    | 3 竞争谈判采购 | `UI自动化-20261207-M3-V02` | GC-YWB-CG20260040 | EP-20261210 A6 | success / 采购中（658s，验证评标方式修复） |
+    | 4 唯一来源谈判采购 | `UI自动化-20261207-M4-V02` | GC-YWB-CG20260041 | EP-20261211 A6 | success / 采购中（658s，纪要页面上传） |
+    | 7 院内议价 | `UI自动化-20261207-M7Y-V02` | GC-YWB-CG20260042 | EP-20261212 A7 | success / 采购中（657s） |
+    | 7 院内比价 | `UI自动化-20261207-M7B-V02` | GC-YWB-CG20260043 | EP-20261213 A7 | success / 采购中（657s） |
+
+    报告目录 `automation_py/reports/UI自动化-20261207-M{1,2,3,4,7Y,7B}-V0*`
+    （每条含 console.log / report.json / report.html）。
+- 14:22 那条失败单（`UI自动化-20261207-142150-sva`，S06 两次「保存调研信息后列表未出现编辑公告」）：
+  发生在 14:55 同步**之前**，跑在旧栈/旧数据上；`surveyProject` 目录自基线零改动，新栈复跑 S06 通过，
+  且 15:51 本地库有过一次 `bak_hpr_survey_state_20261207` 数据修复，判定为同步前环境问题，
+  **非本次同步影响**。
+- 已知残留风险（未改代码）：S11 断点续跑/重试时「已抽/应抽」按新「已确认口径」展示，
+  叠加满额闸可能出现新的跳过/拦截分支；需要时再单独实测（本次六条全链均为全新单，不受影响）。
+

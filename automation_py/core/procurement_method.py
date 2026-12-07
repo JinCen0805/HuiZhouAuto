@@ -20,9 +20,11 @@ from core.config import PACKAGE_ROOT
 SELF_METHODS = {
     "1": {"name": "委托采购", "needs_bid_evaluation_form": False,
           "needs_in_hospital_price_type": False, "needs_uniqueness_attachment": False},
+    # 2026-12-02 起前端 toCompletePage.js 与后端 BID_EVALUATION_REQUIRED_METHODS 一致：
+    # 自主采购只有「比选」需要评标方式，竞争谈判不再需要（BT6 采购办主任节点不出现该下拉）。
     "2": {"name": "比选采购", "needs_bid_evaluation_form": True,
           "needs_in_hospital_price_type": False, "needs_uniqueness_attachment": False},
-    "3": {"name": "竞争谈判采购", "needs_bid_evaluation_form": True,
+    "3": {"name": "竞争谈判采购", "needs_bid_evaluation_form": False,
           "needs_in_hospital_price_type": False, "needs_uniqueness_attachment": False},
     "4": {"name": "唯一来源谈判采购", "needs_bid_evaluation_form": False,
           "needs_in_hospital_price_type": False, "needs_uniqueness_attachment": True},
@@ -33,10 +35,12 @@ SELF_METHODS = {
 GOV_METHODS = {
     "0": {"name": "公开招标", "needs_bid_evaluation_form": True},
     "10": {"name": "邀请招标", "needs_bid_evaluation_form": True},
-    "11": {"name": "竞争性谈判", "needs_bid_evaluation_form": False},
+    # 2026-12-02 起政采六种方式（0/10/11/12/13/14）在 BT6 都需要评标方式，
+    # 依据后端 Bt6BidEvaluationRequiredMethodsContractTest 与前端 isBidEvaluationRequiredMethod。
+    "11": {"name": "竞争性谈判", "needs_bid_evaluation_form": True},
     "12": {"name": "竞争性磋商", "needs_bid_evaluation_form": True},
-    "13": {"name": "单一来源采购", "needs_bid_evaluation_form": False},
-    "14": {"name": "询价", "needs_bid_evaluation_form": False},
+    "13": {"name": "单一来源采购", "needs_bid_evaluation_form": True},
+    "14": {"name": "询价", "needs_bid_evaluation_form": True},
 }
 
 ALIASES = {
