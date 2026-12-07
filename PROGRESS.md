@@ -534,3 +534,36 @@
   或换新单重跑；注意 `--resume` 只按 `UI自动化-` 前缀找单，自定义项目名时不会命中。
   线上跑数按 AGENTS 约定把输出重定向到 `reports/{runId}/console.log`，便于复盘。
 
+## 2026-12-07 线上「确认后不再待分配监督员」→ S01 断言与续跑映射修复
+
+- 现象：线上（`http://172.16.29.215`）跑 `--purchase-method 1 --plan-count 3`，S01 在「确认」后固定等满
+  40s 失败：`采购申请状态未进入 ('待分配监督员',)（S01 确认后）（40s）；最后结果：None`
+  （报告 `reports/UI自动化-20261207-215614-wto/`，申请单 `HW-YWB-CG20260224`）。
+- 根因（线上代码核对 + 只读查单）：
+  1. 线上 `HospitalPurchaseRequestServiceImpl.confirm()` 已改为**恒置 `待分包(8)`**，注释「主流程不再等待
+     纪检分配：确认后直接待分包；需要监督员时仅站内信通知主任」；BT8 审批通过 / 指定承办干事末节点同样
+     直接 `8`；`待分配监督员(22)` 降级为「历史兼容、仅给在途数据纠正」
+     （`HospitalPurchaseRequestStatusEnum`、`JjjcSuperviseService`、`JjjcSupervisorAssignMapper.xml`、
+     前端确认弹窗文案均已同步）。
+  2. 旧栈（本地参考源码 `D:\Desktop\HuiZhouProject`）`confirm()` 仍是
+     `skipSupervisorAssignment ? 8 : 22`，普通采购返回 22，所以此前本地/线上都能过 S01；
+     线上这次发布后 S01 必然超时。
+  3. 只读核对该单：`status=8`、`planType=1`、`urgentType=0/spotType=0`，`completedAt` 已在确认时刻写入
+     → 确认本身成功，失败点只在自动化的状态断言口径。
+  4. 纪检前端已同步放行新流程：`isPendingSupervisorAssignment()` 明确接受 `requestStatus=8`/`completedAt`，
+     列表 `待分配` 只按「非 0/1/2/4/6」判定 → S04 在 status=8 上仍可分配。
+- 修复（`automation_py/`，未改线上）：
+  - `flows/s01_apply.py`：确认后接受 `待分包`（新流程）或 `待分配监督员`（旧栈），并按实际状态打印；
+  - `flows/orchestrator.py`：续跑映射 `待分包 → S04`（新流程到待分包时监督员可能尚未分配；S04 幂等，
+    已「监察中」会跳过），`待分配监督员 → S04` 保留；
+  - `flows/common.py` + `flows/ui_state.py`：`wait_until` 新增 `describe` 钩子，状态等待超时报错带**实际状态
+    文案**（原来只有 `最后结果：None`，看不到真实现场）；
+  - 单测：`tests/unit/test_orchestrator.py` 映射更新；新增 `tests/unit/test_ui_state_wait.py`
+    （待分包/旧状态均可通过、超时消息带实际状态）。
+- 验证（**全部本地，未触碰线上**）：
+  - `env_check.py`：PASS 43 / WARN 0 / FAIL 0；
+  - `pytest -q tests/unit`：44 passed（基线 41 + 新增 3）；
+  - 全量 `pytest -q`：**79 passed / 3 skipped（263.26s）**。
+- 待跟进：线上需重跑确认 S01→S04→S05 行为；`D:\Desktop\HZonline` 22:06 同步的这批改动还涉及
+  S13/S16/S18 相关前端（surveyArgument、auditManagement、purchaseAudit 等），锚点尚未逐页复核。
+

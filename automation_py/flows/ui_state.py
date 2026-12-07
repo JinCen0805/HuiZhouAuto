@@ -99,6 +99,7 @@ def wait_request_status(session, request_name: str, expected: tuple[str, ...],
         lambda: (lambda s: s if s in expected else None)(request_status(session, request_name)),
         timeout_s=timeout_s,
         message=f"采购申请状态未进入 {expected}（{src or request_name}）",
+        describe=lambda: request_status(session, request_name),
     )
 
 
@@ -135,6 +136,7 @@ def wait_survey_state(session, project_name: str, expected: tuple[str, ...],
         lambda: (lambda s: s if s in expected else None)(survey_state(session, project_name)),
         timeout_s=timeout_s,
         message=f"调研项目状态未进入 {expected}（{src or project_name}）",
+        describe=lambda: survey_state(session, project_name),
     )
 
 

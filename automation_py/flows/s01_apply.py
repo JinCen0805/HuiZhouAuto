@@ -101,9 +101,14 @@ def s01_apply(session, ctx: dict) -> dict:
 
     page.confirm_application(ctx["project_name"])
     ui_state.register_apply_page(session, page)
+    # 线上 2026-12 起：确认（或计划外 BT8 通过）后直接进「待分包」，纪检分配监督员改为并行、
+    # 不再阻塞主流程，因此不再经过「待分配监督员」（该状态仅留给在途数据纠正）；
+    # 旧栈（本地参考栈）仍会返回「待分配监督员」，两种都算采购发起完成，具体由 S04 幂等处理。
     status = ui_state.wait_request_status(
-        session, ctx["project_name"], (ui_state.REQ_WAIT_SUPERVISOR,), timeout_s=40, src="S01 确认后")
-    print(f"[S01] 状态={ui_state.REQ_WAIT_SUPERVISOR} OK")
+        session, ctx["project_name"],
+        (ui_state.REQ_WAIT_PACKAGE, ui_state.REQ_WAIT_SUPERVISOR),
+        timeout_s=40, src="S01 确认后")
+    print(f"[S01] 状态={status} OK（监督员由 S04 并行分配）")
     return ctx
 
 
