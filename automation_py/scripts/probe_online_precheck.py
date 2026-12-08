@@ -65,14 +65,20 @@ def check_plans(session, plan_count: int, runs: int) -> None:
     page = ProcurementApplyPage(session)
     print(f"    首页可发起（单独发起按钮）：{page.selectable_plan_count()}")
     groups: dict[tuple, int] = {}
+    usable_groups: dict[tuple, int] = {}
+    not_started = 0
     page_no = 1
     while True:
-        for group in page.selectable_plan_groups():
+        current = page.selectable_plan_groups()
+        for group in current:
             key = (group[0]["type"], group[0]["gov"], group[0]["sme"])
             groups[key] = groups.get(key, 0) + len(group)
-        sizes = {k: len(g) for k, g in zip(
-            [(g[0]["type"], g[0]["gov"], g[0]["sme"]) for g in page.selectable_plan_groups()],
-            page.selectable_plan_groups())}
+            usable = [row for row in group if not row.get("not_started")]
+            not_started += len(group) - len(usable)
+            if usable:
+                usable_groups[key] = usable_groups.get(key, 0) + len(usable)
+        sizes = {key: len(group) for key, group in
+                 zip([(g[0]["type"], g[0]["gov"], g[0]["sme"]) for g in current], current)}
         print(f"    第 {page_no} 页分组：{sizes}")
         if not page.next_page():
             break
@@ -81,6 +87,12 @@ def check_plans(session, plan_count: int, runs: int) -> None:
     best = max(groups.values()) if groups else 0
     print(f"    最大兼容组：{best} 个；需要：{plan_count * runs} 个 -> "
           f"{'足够' if best >= plan_count * runs else '不足'}（注：每页独立成组，跨页不可组合）")
+    if not_started:
+        # 页面只看“是否过期”，不看“是否已生效”：勾选未生效计划后保存草稿会被后端拒绝
+        usable_best = max(usable_groups.values()) if usable_groups else 0
+        print(f"    ⚠ {not_started} 个计划尚未到有效期起始日（页面可勾选，后端会拒）；"
+              f"已生效的最大兼容组：{usable_best} 个 -> "
+              f"{'足够' if usable_best >= plan_count * runs else '不足'}")
 
 
 def main() -> int:

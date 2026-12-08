@@ -1,9 +1,37 @@
 """S01 采购申请发起（计划内）：选预算计划 → 保存草稿 → 确认。纯 UI。"""
 from __future__ import annotations
 
+import re
+
 from core.assert_helper import assert_true
 from flows import ui_state
 from pages.procurement_apply import ProcurementApplyPage
+
+
+def _pick_group(page, plan_count: int, blocked: set[str], strict: bool = True) -> list[dict] | None:
+    """从当前页开始向后翻，找到够数的组就**在那一页**返回计划（不回翻，避免 re-render 后定位不到）。
+
+    strict：只接受后端会放行的计划（已生效 + 审批通过 + 未引用 + 未过期）。
+    """
+    page_no = 1
+    while True:
+        for group in page.selectable_plan_groups():
+            usable = [row for row in group
+                      if str(row.get("uuid") or "") not in blocked
+                      and (not strict or row.get("eligible"))]
+            if len(usable) >= plan_count:
+                print(f"[S01] 第 {page_no} 页选中 {len(usable[:plan_count])} 个预算计划"
+                      f"（{'已生效' if strict else '含未生效/审批未通过'}）")
+                return usable[:plan_count]
+        if not page.next_page():
+            return None
+        page_no += 1
+
+
+def _rejected_reserve_uuid(text: str) -> str:
+    """从「储备项目不可引用或已被占用：<uuid>」里取出 uuid（32 位十六进制）。"""
+    match = re.search(r"[0-9a-f]{32}", text or "", re.IGNORECASE)
+    return match.group().lower() if match else ""
 
 
 def s01_apply(session, ctx: dict) -> dict:
@@ -22,35 +50,44 @@ def s01_apply(session, ctx: dict) -> dict:
     if plan_count > 1:
         if ctx.get("plan_keyword"):
             page.search_plans(ctx["plan_keyword"])
-        plans = None
-        try:
-            plans = page.compatible_plan_group(plan_count)
-        except LookupError:
-            # 第一页没有足够的兼容计划时，向后翻页继续找。
-            for page_no in range(2, 11):
-                if not page.next_page():
-                    break
-                try:
-                    plans = page.compatible_plan_group(plan_count)
-                    print(f"[S01] 第 {page_no} 页找到 {plan_count} 个兼容预算计划")
-                    break
-                except LookupError:
-                    continue
-        assert_true(plans is not None,
-                    f"没有 {plan_count} 个可组合的预算计划（已翻页查找）：{ctx['project_name']}")
-        ctx["plan_text"] = "、".join(p.get("text", "")[:40] for p in plans)
-        edit_frame = page.combine_launch(plans)
-        page.fill_draft(edit_frame, {
-            "project_name": ctx["project_name"],
-            "purchase_content": "自动化测试采购内容：用于验证采购前置流程自动化的物资采购。",
-            "application_reason": "自动化测试申请理由：科室业务需要，申请采购。",
-            "project_attribute": "1",
-        })
-        saved = page.save_draft()
-        if not saved and _draft_exists(page, ctx["project_name"]):
-            saved = True
+        blocked: set[str] = set()   # 后端拒绝过的预算计划（不可引用/已被占用/未到有效期）
+        saved = False
+        plan_keyword = ctx.get("plan_keyword") or ""
+        for attempt in range(1, 7):
+            page.open_launch_tab()
+            page.search_plans(plan_keyword)   # 重新查询，回到第 1 页
+            page.clear_plan_selection()
+            plans = _pick_group(page, plan_count, blocked, strict=True)
+            if plans is None:
+                page.search_plans(plan_keyword)
+                plans = _pick_group(page, plan_count, blocked, strict=False)
+                if plans is not None:
+                    print("[S01] 没有“已生效且审批通过”的干净组，退回任意可组合组（失败再排除重试）")
+            assert_true(plans is not None,
+                        f"没有 {plan_count} 个可组合的预算计划（已翻页查找，已排除 {len(blocked)} 个"
+                        f"被后端拒绝的计划）：{ctx['project_name']}")
+            ctx["plan_text"] = "、".join(p.get("text", "")[:40] for p in plans)
+            edit_frame = page.combine_launch(plans)
+            page.fill_draft(edit_frame, {
+                "project_name": ctx["project_name"],
+                "purchase_content": "自动化测试采购内容：用于验证采购前置流程自动化的物资采购。",
+                "application_reason": "自动化测试申请理由：科室业务需要，申请采购。",
+                "project_attribute": "1",
+            })
+            if page.save_draft():
+                saved = True
+                break
+            if _draft_exists(page, ctx["project_name"]):
+                saved = True
+                page._close_all_layers()
+                print("[S01] 草稿已落库（编辑弹窗未自动关闭，已按草稿确认）")
+                break
+            rejected = _rejected_reserve_uuid(page.last_error_text)
+            if not rejected or rejected in blocked or attempt >= 6:
+                break
+            blocked.add(rejected)
+            print(f"[S01] 预算计划被后端拒绝（{page.last_error_text[:60]!r}），排除该计划换一组重试：{rejected}")
             page._close_all_layers()
-            print("[S01] 草稿已落库（编辑弹窗未自动关闭，已按草稿确认）")
         assert_true(saved, f"组合发起（{plan_count} 个预算计划）保存草稿失败：{ctx['plan_text']}")
         print(f"[S01] 组合发起 {plan_count} 个预算计划：{ctx['plan_text'][:200]}")
     else:

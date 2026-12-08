@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from flows import s01_apply as s01
+from pages.procurement_apply import ProcurementApplyPage
 
 
 class _Stop(Exception):
@@ -46,3 +47,54 @@ def test_unique_name_continues(monkeypatch):
     with pytest.raises(_Stop):
         s01.s01_apply(object(), _ctx())
     assert page.launch_calls == 1
+
+
+def test_rejected_reserve_uuid_from_backend_message():
+    message = "储备项目不可引用或已被占用：6DA493AA9CE54148A93CF21F0D207075"
+    assert s01._rejected_reserve_uuid(message) == "6da493aa9ce54148a93cf21f0d207075"
+    assert s01._rejected_reserve_uuid("保存失败，请稍后重试") == ""
+    assert s01._rejected_reserve_uuid("") == ""
+
+
+class _FakePlans(ProcurementApplyPage):
+    """只替换“读可组合分组”这一步，验证排除逻辑。"""
+
+    def __init__(self, groups):
+        self._groups = groups
+
+    def selectable_plan_groups(self):
+        return [list(group) for group in self._groups]
+
+
+def _plan(uuid: str, eligible: bool = True) -> dict:
+    return {"uuid": uuid, "type": "服务类", "gov": "否", "sme": "否",
+            "text": f"计划-{uuid}", "eligible": eligible}
+
+
+def test_compatible_group_skips_blocked_plan():
+    blocked_uuid = "6da493aa9ce54148a93cf21f0d207075"
+    page = _FakePlans([[_plan("a" * 32), _plan(blocked_uuid), _plan("b" * 32)],
+                       [_plan("c" * 32), _plan("d" * 32), _plan("e" * 32)]])
+    picked = page.compatible_plan_group(3, exclude={blocked_uuid})
+    assert [p["uuid"] for p in picked] == ["c" * 32, "d" * 32, "e" * 32]
+
+
+def test_compatible_group_raises_when_all_groups_blocked():
+    blocked_uuid = "6da493aa9ce54148a93cf21f0d207075"
+    page = _FakePlans([[_plan("a" * 32), _plan(blocked_uuid), _plan("b" * 32)]])
+    with pytest.raises(LookupError):
+        page.compatible_plan_group(3, exclude={blocked_uuid})
+
+
+def test_compatible_group_prefers_eligible_plans():
+    """未生效/审批未通过的计划优先避开（页面允许勾选、后端会拒）。"""
+    page = _FakePlans([[_plan("a" * 32), _plan("b" * 32), _plan("f" * 32, eligible=False)],
+                       [_plan("c" * 32), _plan("d" * 32), _plan("e" * 32)]])
+    picked = page.compatible_plan_group(3)
+    assert [p["uuid"] for p in picked] == ["c" * 32, "d" * 32, "e" * 32]
+
+
+def test_compatible_group_falls_back_when_nothing_eligible():
+    page = _FakePlans([[_plan("a" * 32), _plan("b" * 32), _plan("f" * 32, eligible=False)]])
+    picked = page.compatible_plan_group(3)
+    assert len(picked) == 3  # 没有干净组时仍返回，交给保存失败后的排除重试

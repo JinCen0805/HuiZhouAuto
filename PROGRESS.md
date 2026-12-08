@@ -678,3 +678,27 @@
   S20 107.3s，`status=9 采购中`；只读复核 PASS（purchaseMethod=3、子包 3、预算计划 3、
   执行项目 EP-20261218 A6、经办人 cy-cgb-jbr）。
 
+### 2026-12-08 夜：S01 预算计划「可选」口径与后端不一致
+
+- 现象（`reports/UI自动化-20261208-205802-ztr`、`VALIDPLAN01/02/03`）：S01 保存草稿被拒
+  `储备项目不可引用或已被占用：<uuid>`；逐个排除重试仍失败（每次换一个 uuid 被拒），
+  且重试时上一轮已勾选的计划仍被一起提交。
+- 根因：
+  1. 后端 `ProjectReserveServiceImpl.quoteLocked()` 校验 `status/approvalStatus/quoted/占用/有效期起止`
+     （[:686-698](D:/Desktop/HZonline/hospital-procurement/src/main/java/com/hecheng/app/reserveproject/service/impl/ProjectReserveServiceImpl.java#L686-L698)），
+     而发起页勾选框只看“是否过期”（`isReserveExpired`）：**未到生效日期**（GP2026-086~090，
+     起始 12-11/12-15/12-19/12-23/12-27）和**审批未通过**（如 `7b4be212` `approvalStatus=PENDING`）
+     的计划照样可勾选 → 保存必被后端拒。
+  2. 组合发起失败后 `selectedReserveIds` 残留，重试会把旧计划一起提交（同一 uuid 连续被拒两次）。
+- 修复：
+  - `pages/procurement_apply.py::selectable_plan_groups` 从**页面自身表格数据**
+    （`layui.table.cache['reserveLaunchTable']` / `selectableReserveRows`）补齐
+    `status/approval_status/valid_start/valid_end`，按后端口径算 `eligible`（不额外调接口）；
+  - `flows/s01_apply.py`：`_pick_group` 改成“边翻页边选”（找到干净组就在该页勾，不回翻）；
+    保存被拒时解析 uuid 排除并重试（最多 6 次）；每轮先 `clearLaunchSelection`；
+  - `scripts/probe_online_precheck.py`：预检区分“已生效”组大小，并提示未生效计划页面上仍可勾选。
+- 验证：`pytest -q tests/unit` **56 passed**（新增 uuid 解析、排除、优先已生效、兜底 4 例）；
+  线上全链 `FW-YWB-CG20260142`（方式 4、3 子包）**success**：S01 12.7s（第 3 页选中 3 个已生效计划）、
+  S13 297s、S16 57.6s（三段式）、S20 113.4s，`status=9 采购中`；只读复核 PASS
+  （purchaseMethod=4、子包 3、预算计划 3、执行项目 EP-20261219 A6、经办人 cy-cgb-jbr）。
+

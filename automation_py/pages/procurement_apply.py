@@ -1,6 +1,10 @@
 """采购申请管理页（S01）：发起采购申请 → 保存草稿 → 确认。"""
 from __future__ import annotations
 
+import re
+import time
+from datetime import date
+
 from core import browser as browser_helpers
 from pages.common import (
     click_row_event,
@@ -18,6 +22,7 @@ class ProcurementApplyPage:
     def __init__(self, session):
         self.session = session
         self.page = session.page
+        self.last_error_text = ""  # 最近一次保存草稿被拒的原因（供调用方重试判断）
         self.frame = session.open_module(MODULE_URL, "采购申请管理", MENU_ID)
         browser_helpers.close_all_layers(self.page)
         self._close_stale_edit_layer()
@@ -89,34 +94,155 @@ class ProcurementApplyPage:
         return True
 
     def selectable_plan_groups(self) -> list[list[dict]]:
-        """按“项目类型 + 是否政府采购 + 是否预留中小企业份额”分组可勾选的预算计划。"""
+        """按“项目类型 + 是否政府采购 + 是否预留中小企业份额”分组可勾选的预算计划。
+
+        每行附带后端判定要用的字段（来自页面自己的表格数据，不额外调接口）：
+        `status / quoted / approval_status / valid_from / valid_end / not_started / expired / eligible`。
+        页面只看“是否过期”，不看“是否已生效/审批是否通过”，这两种计划照样能勾选，
+        但后端 `quoteLocked` 会拒（2026-12-08 线上实测 GP2026-086~090 未生效、`7b4be212` 审批未通过）。
+        """
         rows = self.frame.evaluate(
-            """() => Array.from(document.querySelectorAll('.launch-reserve-checkbox'))
-                .filter(el => el.offsetParent !== null && !el.disabled)
-                .map(el => ({
-                    uuid: el.getAttribute('data-uuid') || '',
-                    type: el.getAttribute('data-type') || '',
-                    gov: el.getAttribute('data-gov') || '',
-                    sme: el.getAttribute('data-sme') || '',
-                    text: (el.closest('tr') ? el.closest('tr').innerText : '').replace(/\\s+/g, ' ').trim()
-                }))
-                .filter(row => row.uuid)"""
+            """() => {
+                const cache = ((window.layui && window.layui.table && window.layui.table.cache)
+                    || {})['reserveLaunchTable'] || [];
+                const src = (Array.isArray(window.selectableReserveRows)
+                    && window.selectableReserveRows.length) ? window.selectableReserveRows : cache;
+                const byUuid = {};
+                (src || []).forEach(row => { if (row && row.uuid) byUuid[String(row.uuid)] = row; });
+                const out = [];
+                document.querySelectorAll('.layui-table-view').forEach(view => {
+                    if (view.offsetParent === null) return;
+                    view.querySelectorAll('.layui-table-main tbody tr[data-index]').forEach(tr => {
+                        const cb = tr.querySelector('input.launch-reserve-checkbox');
+                        if (!cb || cb.disabled) return;
+                        const uuid = cb.getAttribute('data-uuid') || '';
+                        if (!uuid) return;
+                        const raw = byUuid[uuid] || {};
+                        const cell = (f) => {
+                            const td = tr.querySelector('td[data-field="' + f + '"]');
+                            return td ? (td.innerText || '').trim() : '';
+                        };
+                        out.push({
+                            uuid: uuid,
+                            type: cb.getAttribute('data-type') || '',
+                            gov: cb.getAttribute('data-gov') || '',
+                            sme: cb.getAttribute('data-sme') || '',
+                            status: String(raw.status == null ? '' : raw.status),
+                            quoted: raw.isQuoted,
+                            approval_status: String(raw.approvalStatus == null ? '' : raw.approvalStatus),
+                            valid_start: String(raw.validityStartDate == null ? '' : raw.validityStartDate),
+                            valid_end: String(raw.validityEndDate == null ? '' : raw.validityEndDate),
+                            validity: cell('validity'),
+                            text: (tr.innerText || '').replace(/\\s+/g, ' ').trim()
+                        });
+                    });
+                });
+                return out;
+            }"""
         )
+        today = date.today().isoformat()
+        for row in rows:
+            start = str(row.get("valid_start") or "")[:10]
+            end = str(row.get("valid_end") or "")[:10]
+            if not start:
+                match = re.search(r"(\d{4}-\d{2}-\d{2})", row.get("validity") or "")
+                start = match.group(1) if match else ""
+            if not end:
+                dates = re.findall(r"(\d{4}-\d{2}-\d{2})", row.get("validity") or "")
+                end = dates[1] if len(dates) > 1 else ""
+            quoted = row.get("quoted")
+            quoted = quoted is True or str(quoted).lower() in ("true", "1")
+            status = row.get("status") or ""
+            approval = row.get("approval_status") or ""
+            row["valid_from"] = start
+            row["not_started"] = bool(start) and start > today
+            row["expired"] = bool(end) and end < today
+            row["eligible"] = (
+                (not status or status in ("未执行", "储备中"))
+                and not quoted
+                and (not approval or approval == "APPROVED")
+                and not row["not_started"] and not row["expired"]
+            )
         groups: dict[tuple, list[dict]] = {}
         for row in rows:
             groups.setdefault((row["type"], row["gov"], row["sme"]), []).append(row)
         return list(groups.values())
 
-    def compatible_plan_group(self, count: int) -> list[dict]:
-        """取第一组数量足够的可组合预算计划。"""
-        for group in self.selectable_plan_groups():
-            if len(group) >= count:
-                return group[:count]
-        sizes = [len(group) for group in self.selectable_plan_groups()]
+    def compatible_plan_group(self, count: int, exclude: set[str] | None = None,
+                              usable_only: bool = True) -> list[dict]:
+        """取第一组数量足够的可组合预算计划。
+
+        exclude：要跳过的 uuid（后端报「储备项目不可引用或已被占用」的计划）。
+        usable_only：优先只用后端会放行的计划（已生效 + 审批通过 + 未引用 + 未过期）；
+        没有这种组时退回全量，由保存失败后的排除重试兜底。
+        """
+        blocked = exclude or set()
+        groups = self.selectable_plan_groups()
+
+        def pick(require_usable: bool) -> list[dict] | None:
+            for group in groups:
+                usable = [row for row in group
+                          if str(row.get("uuid") or "") not in blocked
+                          and (not require_usable or row.get("eligible"))]
+                if len(usable) >= count:
+                    return usable[:count]
+            return None
+
+        found = pick(True) if usable_only else None
+        if found is None:
+            found = pick(False)
+            if found:
+                pending = [row for row in found if not row.get("eligible")]
+                if pending:
+                    print(f"[S01] 注意：{len(pending)} 个候选计划后端可能拒绝（未生效/审批未通过/已引用）："
+                          f"{[p.get('text', '')[:14] for p in pending]}")
+        if found is not None:
+            return found
+        sizes = [len(group) for group in groups]
         raise LookupError(f"没有 {count} 个可组合的预算计划（同项目类型/政采/中小企业口径）；分组大小={sizes}")
+
+    def clear_plan_selection(self) -> None:
+        """清空已勾选的预算计划（优先用页面自带的 clearLaunchSelection，跨页勾选也能清掉）。"""
+        try:
+            used = self.frame.evaluate(
+                """() => {
+                    if (typeof window.clearLaunchSelection === 'function') {
+                        window.clearLaunchSelection();
+                        return 'page-fn';
+                    }
+                    document.querySelectorAll('.launch-reserve-checkbox').forEach(el => {
+                        if (el.checked) {
+                            el.checked = false;
+                            el.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    });
+                    return 'dom';
+                }"""
+            )
+            self.frame.wait_for_timeout(300)
+            if used != "page-fn":
+                print("[S01] 页面没有 clearLaunchSelection，已按 DOM 取消勾选")
+        except Exception:  # noqa: BLE001 - 清理失败不影响后续勾选
+            pass
+
+    def launch_page_no(self) -> int:
+        """当前页码（读“可见”表格的 laypage 激活项，便于日志/排查）。"""
+        try:
+            text = self.frame.evaluate(
+                """() => {
+                    const view = Array.from(document.querySelectorAll('.layui-table-view'))
+                        .find(v => v.offsetParent !== null);
+                    const em = view && view.querySelector('.layui-laypage-em');
+                    return em ? (em.innerText || '').trim() : '';
+                }"""
+            )
+            return int(text or 1)
+        except Exception:  # noqa: BLE001
+            return 1
 
     def combine_launch(self, plans: list[dict]):
         """勾选多个预算计划并点“组合发起申请”，返回新增采购申请的 layer iframe。"""
+        self.clear_plan_selection()  # 上一次失败可能残留勾选，会把已排除的计划又带上
         for plan in plans:
             checkbox = self.frame.locator(
                 f".launch-reserve-checkbox[data-uuid='{plan['uuid']}']:visible"
@@ -183,7 +309,11 @@ class ProcurementApplyPage:
         return ""
 
     def save_draft(self) -> bool:
-        """点击“保存草稿”；成功返回 True，失败（弹窗提示/选中不合法）返回 False。"""
+        """点击“保存草稿”；成功返回 True，失败（弹窗提示/选中不合法）返回 False。
+
+        失败原因写到 self.last_error_text，调用方据此决定是否换一组预算计划重试。
+        """
+        self.last_error_text = ""
         save_button = self.page.locator(".layui-layer-btn a", has_text="保存草稿").last
         save_button.wait_for(state="visible", timeout=10000)
         save_button.click()
@@ -193,6 +323,7 @@ class ProcurementApplyPage:
             error_text = self._error_layer_text()
             if error_text:
                 print(f"[S01] 保存草稿被拒绝：{error_text[:120]!r}")
+                self.last_error_text = error_text
                 self._close_all_layers()
                 return False
             self.page.wait_for_timeout(500)
