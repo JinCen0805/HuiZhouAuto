@@ -98,3 +98,64 @@ def test_compatible_group_falls_back_when_nothing_eligible():
     page = _FakePlans([[_plan("a" * 32), _plan("b" * 32), _plan("f" * 32, eligible=False)]])
     picked = page.compatible_plan_group(3)
     assert len(picked) == 3  # 没有干净组时仍返回，交给保存失败后的排除重试
+
+
+class _FakeSingleLaunchPage:
+    """单条发起路径的桩：记录点开的计划下标，按顺序返回保存结果。"""
+
+    def __init__(self, entries, save_results):
+        self.entries = entries
+        self.save_results = list(save_results)
+        self.clicked: list[int] = []
+        self.last_error_text = "储备项目不可引用或已被占用：" + "d" * 32
+
+    def search_applications(self, name="", code=""):
+        return None
+
+    def has_application(self, name):
+        return False
+
+    def open_launch_tab(self):
+        return None
+
+    def selectable_plan_count(self):
+        return len(self.entries)
+
+    def selectable_plan_entries(self):
+        return list(self.entries)
+
+    def click_single_launch(self, index=0):
+        self.clicked.append(index)
+        return object()
+
+    def fill_draft(self, frame, data):
+        return None
+
+    def save_draft(self):
+        return self.save_results.pop(0) if self.save_results else True
+
+    def open_applications_tab(self):
+        raise _Stop()
+
+
+def test_single_launch_prefers_eligible_plan(monkeypatch):
+    """单条发起也先挑后端会放行的计划，不再“打开弹窗→被拒→换下一个”。"""
+    page = _FakeSingleLaunchPage([
+        {"index": 0, "text": "未生效计划", "uuid": "a" * 32, "eligible": False},
+        {"index": 1, "text": "已生效计划", "uuid": "b" * 32, "eligible": True},
+    ], [True])
+    monkeypatch.setattr(s01, "ProcurementApplyPage", lambda session: page)
+    with pytest.raises(_Stop):
+        s01.s01_apply(object(), _ctx())
+    assert page.clicked == [1]
+
+
+def test_single_launch_skips_rejected_plan(monkeypatch):
+    page = _FakeSingleLaunchPage([
+        {"index": 0, "text": "计划X", "uuid": "b" * 32, "eligible": True},
+        {"index": 1, "text": "计划Y", "uuid": "c" * 32, "eligible": True},
+    ], [False, True])
+    monkeypatch.setattr(s01, "ProcurementApplyPage", lambda session: page)
+    with pytest.raises(_Stop):
+        s01.s01_apply(object(), _ctx())
+    assert page.clicked == [0, 1]

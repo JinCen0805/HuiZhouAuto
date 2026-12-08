@@ -41,16 +41,25 @@ class ProcurementApplyPage:
         return self._selectable_buttons().count()
 
     def selectable_plan_entries(self) -> list[dict]:
-        """返回当前可发起计划列表（索引 + 行文本），用于跳过不可用计划。"""
+        """返回当前可发起计划列表（索引 + 行文本 + uuid + 后端是否放行）。
+
+        eligible 来自同一张表的缓存数据（已生效/审批通过/未引用/未过期），单条发起时优先选它，
+        避免“打开编辑弹窗→保存被后端拒→换下一个”的无谓循环。
+        """
+        eligibility = {str(row.get("uuid") or ""): bool(row.get("eligible"))
+                       for group in self.selectable_plan_groups() for row in group}
         entries = []
         buttons = self._selectable_buttons()
         for index in range(buttons.count()):
             try:
                 row = buttons.nth(index).locator("xpath=ancestor::tr")
                 text = row.inner_text(timeout=3000).strip()
+                uuid = row.locator("input.launch-reserve-checkbox").first.get_attribute(
+                    "data-uuid") or ""
             except Exception:  # noqa: BLE001
-                text = ""
-            entries.append({"index": index, "text": text})
+                text, uuid = "", ""
+            entries.append({"index": index, "text": text, "uuid": uuid,
+                            "eligible": eligibility.get(uuid, True)})
         return entries
 
     def selectable_plan_text(self, index: int = 0) -> str:

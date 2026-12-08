@@ -701,4 +701,8 @@
   线上全链 `FW-YWB-CG20260142`（方式 4、3 子包）**success**：S01 12.7s（第 3 页选中 3 个已生效计划）、
   S13 297s、S16 57.6s（三段式）、S20 113.4s，`status=9 采购中`；只读复核 PASS
   （purchaseMethod=4、子包 3、预算计划 3、执行项目 EP-20261219 A6、经办人 cy-cgb-jbr）。
+- 单条发起（`--plan-count 1`）同口径：`selectable_plan_entries()` 也带 `uuid/eligible`，
+  优先点后端会放行的计划；被拒时把该计划加入排除集继续下一条（不再“打开弹窗→被拒→换下一个”白跑）。
+  实测（只读页面）：第 2 页 `GP2026-086~089` 标为 `eligible=False`、第 3 页 `7b4be212`（PENDING）同样不选；
+  单测补 2 例（优先 eligible、被拒后换下一条）。
 

@@ -92,11 +92,16 @@ def s01_apply(session, ctx: dict) -> dict:
         print(f"[S01] 组合发起 {plan_count} 个预算计划：{ctx['plan_text'][:200]}")
     else:
         tried: set[str] = set()
+        blocked: set[str] = set()   # 后端拒绝过的计划（uuid 或行文本）
         saved = False
         pages_seen = 0
         for _attempt in range(10):
             entries = page.selectable_plan_entries()
-            candidate = next((e for e in entries if e["text"] not in tried), None)
+            pool = [e for e in entries
+                    if e["text"] not in tried and (e.get("uuid") or e["text"]) not in blocked]
+            # 优先选后端会放行的计划（已生效/审批通过/未引用），没有才退回普通候选
+            candidate = next((e for e in pool if e.get("eligible", True)), None) \
+                or (pool[0] if pool else None)
             if candidate is None:
                 # 本页可发起计划都试过了：翻页继续（本地反复跑会把第一页计划消耗完）
                 pages_seen += 1
@@ -127,9 +132,12 @@ def s01_apply(session, ctx: dict) -> dict:
                 page._close_all_layers()
                 print(f"[S01] 草稿已落库（编辑弹窗未自动关闭）：{ctx['plan_text'][:80]}")
                 break
+            blocked.add(candidate.get("uuid") or candidate["text"])
             page.open_launch_tab()
-            print(f"[S01] 该预算计划不可用，尝试下一条：{ctx['plan_text'][:80]}")
-        assert_true(saved, f"可发起预算计划均保存草稿失败（已尝试 {len(tried)} 条）")
+            print(f"[S01] 该预算计划不可用（{page.last_error_text[:50] or '打开失败'}），"
+                  f"尝试下一条：{ctx['plan_text'][:80]}")
+        assert_true(saved, f"可发起预算计划均保存草稿失败（已尝试 {len(tried)} 条，"
+                           f"排除 {len(blocked)} 条后端拒绝的计划）")
     print(f"[S01] 草稿已保存：{ctx['project_name']}")
 
     page.open_applications_tab()
