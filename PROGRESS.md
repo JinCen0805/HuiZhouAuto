@@ -612,3 +612,21 @@
   （实测命中 `HW-YWB-CG20260092` 的「承办部门主任审批」）。现改为单号/执行项目号双码匹配，
   给了单号就不退化成只按任务名（`find_todo_index(request_codes=…)`）。
 
+### 2026-12-08 下午：纪检审计双签名 + 需求审查行滞后
+
+- 现象 1（`reports/UI自动化-20261208-144334-ftl`，单 `HW-YWB-CG20260226`）：S16 报
+  `提交主任审批未成功：请先完成审计员签名`；审计员审理能过，主任审批又被签名拦下。
+  线上 12-08 下午起，纪检审计**审计员提交审理**与**主任审批**都改为强制签名
+  （`review.html` 新增 `#auditorScanSignBtn`，后端 `/jjjc/purchaseAudit/{id}/auditor/accountSignature` 返回 `saved=false`）。
+- 修复（`pages/jjjc_purchase_audit.py`）：抽通用 `_ensure_signature`，审计员/主任共用：
+  1) 有常用签名 → 点「复用签名」；2) 没有 → 监听页面自身的 `{role}/signQr` 响应取 token，
+  在**第二个标签页**打开 `directorScanSign.html?token=…` 用鼠标手写并确认（勾“保存为常用签名”），
+  PC 端轮询自动收到；签名后等提示变为“已选用常用签名/签名已上传”再提交。
+- 现象 2（同报告后续 S18）：`需求审查列表 20s 找不到本单`；只读查 `/hospitalPurchaseDemandReview/page`
+  确认记录存在（`reviewStatus=0 待发起审查`），用同一账号打开页面也能搜到 → 是**行生成滞后 + 只等 20s**。
+- 修复（`pages/demand_review.py`）：`initiate` 最长等 180s、`review` 最长等 45s，中途反复搜索；
+  超时输出当前列表前几行（`row_texts`），不再只抛定位器超时。
+- 验证：`pytest -q tests/unit` 51 passed；线上 `--from S18` 续跑 `HW-YWB-CG20260226` **success**：
+  S18（发起+五方审查）48.6s、S19 51.0s、S20 79.5s，`status=9 采购中`；只读复核 PASS
+  （purchaseMethod=1、子包 3、预算计划 3、approvalStatus=3、执行项目 EP-20261213 A6、经办人 cy-cgb-jbr）。
+

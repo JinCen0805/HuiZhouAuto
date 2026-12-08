@@ -3,13 +3,16 @@
 布局要点（openresty c29222ac，DisciplineInspection/view/purchaseAudit/{index,review,detail,reportEditor}.*）：
 - 列表 #auditGrid：行操作 a[lay-event="review"]（审计员“审理/修改审计”）、a[lay-event="handle"]（主任“办理”）；
 - 审理弹窗挂在 top（layer iframe review.html）；审理页内部的模板选择/报告编辑器 layer 挂在 **review iframe** 内；
+  2026-12-08 起审理页新增「审计员签名」（#auditorScanSignBtn）：提交前必须复用常用签名或手机扫码手写，
+  否则前端拦下「请先完成审计员签名」。自动化优先复用；没有常用签名时用第二个标签页打开
+  directorScanSign.html?token=… 模拟手写（token 来自页面自身的 signQr 响应）；
 - 审计报告编辑器 iframe = purchaseAudit/reportEditor.html，就绪看 #state 含“可编辑”且 #editor iframe 出现；
   点 #saveReportBtn 后编辑器自动关窗，审理页报告卡变“已保存”；
 - 主任办理 iframe = purchaseAudit/detail.html，#directorActionBar.is-visible 出现后填意见并点 #directorPassBtn：
   新 UI 意见框在详情页内（#directorOpinionInput），点通过直接提交并 msg「主任审批通过」；
   旧 UI 点通过后弹 .layui-layer-prompt 填意见再确定。两种都兼容。
   2026-12 起新 UI 还要求先签名（#directorScanSignBtn：手机扫码 / 复用本人常用签名），
-  自动化优先复用常用签名，没有可用签名时明确报错。
+  自动化优先复用常用签名，没有则在本机开扫码页模拟手写（见 `_ensure_signature`）。
 """
 from __future__ import annotations
 
@@ -118,6 +121,9 @@ class JjjcPurchaseAuditPage:
             raise AssertionError(f"审计建议数量/单价预填不完整：{total_text.strip()[:120]}")
         review.fill("#auditOpinion", opinion)
 
+        # 2026-12-08 起提交审理要求“审计员签名”，未签会被前端拦下「请先完成审计员签名」
+        self._ensure_auditor_signature(review)
+
         js_click(review.locator("#saveBtn"))
         msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=30000)
         if "审理结果保存成功" not in msg:
@@ -127,17 +133,141 @@ class JjjcPurchaseAuditPage:
         self.search(project_name)
         return self.status_of(project_name)
 
+    # ── 签名（2026-12-08 起：审计员提交、主任审批都必填）──────────
+    def _ensure_auditor_signature(self, review) -> None:
+        """提交审理前完成审计员签名。"""
+        self._ensure_signature(review, role="auditor", button="#auditorScanSignBtn",
+                               tip="#auditorSignTip")
+
+    def _ensure_director_signature(self, detail) -> None:
+        """主任通过前完成主任签名（旧版页面没有签名入口，直接跳过）。"""
+        self._ensure_signature(detail, role="director", button="#directorScanSignBtn",
+                               tip="#directorSignTip")
+
+    def _ensure_signature(self, frame, role: str, button: str, tip: str) -> None:
+        """点【扫码签名】→ 复用常用签名 或 扫码页模拟手写 → 等提示变为“已签名”。
+
+        线上给了两种方式；自动化优先复用本人常用签名，账户没有常用签名时，
+        用第二个标签页打开 directorScanSign.html?token=… 模拟手写。token 取自页面自身的
+        `{role}/signQr` 响应（只读监听，不直调业务接口），签完 PC 端轮询会自动收到。
+        """
+        sign_btn = frame.locator(button)
+        if sign_btn.count() == 0:
+            return  # 旧版没有签名要求
+        if self._signature_ready(frame, tip):
+            return
+
+        tokens: list[str] = []
+        needle = f"/{role}/signQr"
+
+        def _capture(resp) -> None:
+            if needle not in resp.url:
+                return
+            try:
+                data = (resp.json() or {}).get("data") or {}
+            except Exception:  # noqa: BLE001 - 非 JSON 响应忽略
+                return
+            token = str(data.get("token") or "")
+            if token:
+                tokens.append(token)
+
+        self.page.on("response", _capture)
+        try:
+            js_click(sign_btn)
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                if self._try_reuse_signature():
+                    break
+                if tokens:
+                    self._sign_by_scan_page(tokens[0])
+                    break
+                self.page.wait_for_timeout(300)
+            else:
+                raise AssertionError(
+                    f"{role} 签名弹窗未出现：既没有可复用的常用签名，也没拿到扫码 token")
+        finally:
+            self.page.remove_listener("response", _capture)
+
+        if not self._wait_signature_ready(frame, tip, timeout_s=30):
+            raise AssertionError(f"{role} 签名未生效（页面仍提示签名必填）")
+
+    @staticmethod
+    def _signature_ready(frame, tip: str) -> bool:
+        node = frame.locator(tip)
+        if node.count() == 0:
+            return True
+        text = node.inner_text() or ""
+        return "已选用常用签名" in text or "签名已上传" in text
+
+    def _wait_signature_ready(self, frame, tip: str, timeout_s: int = 30) -> bool:
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            if self._signature_ready(frame, tip):
+                return True
+            self.page.wait_for_timeout(300)
+        return False
+
+    def _try_reuse_signature(self) -> bool:
+        """账户有常用签名时弹窗按钮是「复用签名 / 重新扫码 / 取消」，点复用即可。"""
+        reuse = self.page.locator(
+            "a.layui-layer-btn0, a.layui-layer-btn1, a.layui-layer-btn2").filter(has_text="复用签名")
+        if reuse.count() == 0:
+            return False
+        js_click(reuse.first)
+        return True
+
+    def _sign_by_scan_page(self, token: str) -> None:
+        """在第二个标签页打开扫码签名页，用鼠标手写一笔后确认（等价于手机扫码）。"""
+        base = getattr(getattr(self.session, "cfg", None), "base_url", "") or "http://127.0.0.1"
+        scan_url = (base.rstrip("/")
+                    + "/DisciplineInspection/view/purchaseAudit/directorScanSign.html?token=" + token)
+        scan = self.page.context.new_page()
+        try:
+            scan.goto(scan_url, wait_until="domcontentloaded", timeout=30000)
+            canvas = scan.locator("#canvas")
+            canvas.wait_for(state="visible", timeout=20000)
+            scan.locator("#signPanel").wait_for(state="visible", timeout=20000)
+            box = canvas.bounding_box()
+            if not box:
+                raise AssertionError("扫码签名页的 canvas 没有尺寸")
+            x = box["x"] + box["width"] * 0.25
+            y = box["y"] + box["height"] * 0.5
+            scan.mouse.move(x, y)
+            scan.mouse.down()
+            for step in range(1, 14):
+                scan.mouse.move(x + step * 9, y + (14 if step % 2 else -14))
+            scan.mouse.up()
+            # 允许保存为常用签名时勾上，下次即可走“复用”快路径
+            save_box = scan.locator("#saveSignature")
+            if save_box.count() > 0 and save_box.is_visible():
+                save_box.check(force=True)
+            scan.locator("#ok").click()
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                text = scan.locator("#status").inner_text() or ""
+                # 成功文案随服务端 msg 变化（“签名成功…” / “签名已提交，请回到电脑端继续办理”）
+                if any(word in text for word in ("签名成功", "签名已提交", "请回到电脑端")):
+                    return
+                scan.wait_for_timeout(300)
+            raise AssertionError(f"扫码签名页提交未成功：{(scan.locator('#status').inner_text() or '')[:120]}")
+        finally:
+            try:
+                scan.close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响主流程
+                pass
+
     def pass_director(self, project_name: str, opinion: str = "自动化测试-审计通过") -> str:
-        """主任办理通过：意见填详情页（新 UI）或 prompt（旧 UI），再点【通过】。"""
+        """主任办理通过：先填意见、完成签名，再点【通过】（旧 UI 走 prompt 填意见）。"""
         self.search(project_name)
         js_click(self._row_action(project_name, "handle"))
         detail = browser_helpers.get_frame(self.page, DETAIL_URL_PATTERN, timeout_ms=30000)
         detail.locator("#directorActionBar.is-visible").wait_for(state="visible", timeout=30000)
         self._fill_director_opinion(detail, opinion)
+        self._ensure_director_signature(detail)
         js_click(detail.locator("#directorPassBtn"))
         msg = self._collect_director_result(opinion)
         if "请先完成签名" in msg:
-            msg = self._reuse_director_signature(detail, opinion)
+            raise AssertionError(f"主任审批被签名拦下（自动化签名未生效）：{msg}")
         if "主任审批通过" not in msg:
             raise AssertionError(f"主任审批未成功：{msg or '无提示信息'}")
         self.page.wait_for_timeout(800)
@@ -170,23 +300,3 @@ class JjjcPurchaseAuditPage:
                 return (msg.last.inner_text() or "").strip()
             self.page.wait_for_timeout(300)
         return browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=5000)
-
-    def _reuse_director_signature(self, detail, opinion: str) -> str:
-        """新 UI 要求先签名：复用本人常用签名后重试【通过】；没有常用签名需手机扫码，自动化不支持。"""
-        sign_btn = detail.locator("#directorScanSignBtn")
-        if sign_btn.count() == 0:
-            raise AssertionError("主任审批要求先签名，但详情页没有“扫码签名”入口")
-        js_click(sign_btn)
-        reuse = self.page.locator(
-            "a.layui-layer-btn0, a.layui-layer-btn1, a.layui-layer-btn2").filter(has_text="复用签名")
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            if reuse.count() > 0:
-                js_click(reuse.first)
-                break
-            self.page.wait_for_timeout(300)
-        else:
-            raise AssertionError("主任审批要求先签名，但未出现“复用签名”选项（需手机扫码，自动化暂不支持）")
-        self.page.wait_for_timeout(800)
-        js_click(detail.locator("#directorPassBtn"))
-        return self._collect_director_result(opinion, timeout_s=10)

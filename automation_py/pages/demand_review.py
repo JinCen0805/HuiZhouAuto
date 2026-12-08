@@ -37,12 +37,25 @@ class DemandReviewPage:
         self.frame.locator("#reviewSearchBtn").click()
         self.frame.wait_for_timeout(1200)
 
-    def find_row(self, request_code: str):
+    def find_row(self, request_code: str, timeout_ms: int = READY_TIMEOUT_MS):
         cell = self.frame.locator('td[data-field="requestCode"] .layui-table-cell',
                                   has_text=request_code)
         row = self.frame.locator(MAIN_ROW).filter(has=cell).first
-        row.wait_for(state="visible", timeout=READY_TIMEOUT_MS)
+        row.wait_for(state="visible", timeout=timeout_ms)
         return row
+
+    def row_texts(self, limit: int = 5) -> list[str]:
+        """当前列表前几行文本，用于“找不到本单”时的现场取证。"""
+        try:
+            return self.frame.evaluate(
+                """(limit) => Array.from(
+                        document.querySelectorAll('.layui-table-main tbody tr[data-index]'))
+                    .slice(0, limit)
+                    .map(tr => (tr.innerText || '').replace(/\\s+/g, ' ').trim())""",
+                limit,
+            )
+        except Exception:  # noqa: BLE001 - 取证失败不影响主流程
+            return []
 
     def status_of(self, request_code: str) -> str:
         return (self.find_row(request_code).locator('td[data-field="reviewStatus"] .layui-table-cell')
@@ -57,15 +70,36 @@ class DemandReviewPage:
             return fixed.first
         main = row.locator(f'button[lay-event="{event}"]')
         return main.first if main.count() > 0 else None
-    def initiate(self, request_code: str) -> str:
-        """承办干事【发起审查】（二次确认）→ 状态“审查中”。"""
-        self.search(request_code)
-        button = self._row_button(request_code, "startReview")
-        if button is None:
-            status = self.status_of(request_code)
+
+    def initiate(self, request_code: str, timeout_s: int = 180) -> str:
+        """承办干事【发起审查】（二次确认）→ 状态“审查中”。
+
+        列表行由后端在审计通过后生成，线上偶有滞后（2026-12-08 实测首轮 20s 内没出）。
+        这里按 timeout_s 反复搜索等待，超时再把当前列表前几行抛出来，避免只报一个定位器超时。
+        """
+        deadline = time.time() + timeout_s
+        while True:
+            self.search(request_code)
+            button = None
+            try:
+                button = self._row_button(request_code, "startReview")
+            except Exception:  # noqa: BLE001 - 行还没出现，继续等
+                pass
+            if button is not None:
+                break
+            try:
+                status = self.status_of(request_code)
+            except Exception:  # noqa: BLE001 - 行不存在
+                status = ""
             if "审查中" in status or "通过" in status:
                 return status
-            raise AssertionError(f"未出现【发起审查】按钮；状态 {status!r}")
+            if time.time() >= deadline:
+                rows = self.row_texts()
+                raise AssertionError(
+                    f"需求审查列表未出现本单 {request_code}（已等 {timeout_s}s，"
+                    f"状态={status!r}）；当前前几行：{rows}")
+            self.page.wait_for_timeout(3000)
+
         js_click(button)
         kind, msg = confirm_or_msg(self.page, self.frame, timeout_ms=10000)
         if kind != "confirm":
@@ -85,11 +119,18 @@ class DemandReviewPage:
         deadline = time.time() + timeout_s
         while True:
             self.search(request_code)
-            button = self._row_button(request_code, "review")
+            button = None
+            try:
+                button = self._row_button(request_code, "review")
+            except Exception:  # noqa: BLE001 - 行还没出现，继续等
+                button = None
             if button is not None:
                 break
             if time.time() >= deadline:
-                raise AssertionError(f"未出现【审查】按钮；状态 {self.status_of(request_code)!r}")
+                rows = self.row_texts()
+                raise AssertionError(
+                    f"需求审查列表未出现本单 {request_code} 的【审查】按钮（已等 {timeout_s}s）；"
+                    f"当前前几行：{rows}")
             self.page.wait_for_timeout(1500)
         js_click(button)
 
