@@ -38,8 +38,13 @@ def wait_todo(session, node: dict, timeout_s: int = 60) -> dict:
 
 def approve_task(session, task: dict, comment: str, *, extra_form: dict | None = None,
                  bid_evaluation_form: str = "", handler_user_id: str = "",
-                 handler_keyword: str = "", ctx: dict | None = None) -> str:
-    """办理一条待办任务（通过）。task 为 wait_todo/todo_node 返回的定位参数。"""
+                 handler_keyword: str = "", assign_only: bool = False,
+                 handler_required: bool = True, ctx: dict | None = None) -> str:
+    """办理一条待办任务（通过）。task 为 wait_todo/todo_node 返回的定位参数。
+
+    assign_only：节点只指定人员、没有通过/驳回（BT13 末节点）；
+    handler_required=False：本节点可能没有选人框（BT13 采购办主任审批只在紧急短链出现）。
+    """
     page = _workbench(session)
     msg = page.complete_ui(
         request_code=task.get("request_code", ""),
@@ -49,6 +54,8 @@ def approve_task(session, task: dict, comment: str, *, extra_form: dict | None =
         bid_evaluation_form=bid_evaluation_form,
         handler_keyword=handler_keyword,
         handler_user_id=handler_user_id,
+        assign_only=assign_only,
+        handler_required=handler_required,
     )
     print(f"[审批] 工作台办理通过（UI）：{task.get('process_name', '')} "
           f"{task.get('task_name', '')} → {msg}")

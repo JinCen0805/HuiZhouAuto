@@ -579,3 +579,30 @@
   此前 Python 对管道是块缓冲，一条 11 分钟的全链期间看不到任何进度（日志只在结束时落盘），
   排查时只能靠 CPU/进程间接判断；实测 3 秒探针首行已即时落盘，`--help` 退出码 0。
 
+## 2026-12-08 线上 BT13 改 6 节点 + 纪检审计主任审批改版适配
+
+- 现象（`reports/UI自动化-20261208-124303-nmu`，申请单 `FW-YWB-CG20260139`）：
+  1. S20 失败：`Locator.wait_for: #handlerUserSelect 15000ms 超时`；重试又因上一轮遗留的
+     `layui-layer-shade17` 遮罩把 `#searchBtn` 挡住而 30s 点击超时；
+  2. S16 首轮失败：`.layui-layer-prompt` 等不到，重试因“申请单已到待审查与方式分配”跳过。
+- 根因（线上代码 + 线上静态文件核对）：
+  1. BT13 流程改为 6 节点，`采购办主任指定采购办干事` 独立成末节点（`process_purchaseExecutionApproval.bpmn20.xml`），
+     「选采购办干事」的位置随类别不同：紧急短链(<3万) 在`采购办主任审批`，普通/紧急≥3万 在末节点
+     （`WorkflowServiceImpl#isPurchaseExecutionHandlerSelectionTask`）；旧的 5 节点写法把选人挂在
+     `采购办主任审批`，普通采购因此等不到 `#handlerUserSelect`。
+  2. 纪检审计主任审批改版：意见从 `layer.prompt` 改为详情页内 `#directorOpinionInput`，点【通过】直接
+     调 `pass` 并 msg 提示（部署版 `detail.js` 已无 prompt）；本轮实际已审批通过（`auditStatus=3`），
+     只是 `directorOpinion` 为空（脏数据），重试靠状态推进跳过。
+- 修复（`automation_py/`）：
+  - `flows/s20_execution.py`：节点表改 6 节点，`mode=approve/assign_handler` + `handler=none/optional/required`；
+    末节点“只选人无通过驳回”，采购办主任审批的选人改为可选（紧急短链才出现）；旧流程缺末节点时
+    按“申请单已到采购中”跳过；
+  - `pages/approval_workbench.py`：`complete_ui` 支持 `assign_only`/`handler_required`、失败 `finally` 关弹层；
+    `submit_dialog` 兼容“无二次确认直接提示成功”；新增 `match_todo_row`（任务名精确优先）避免
+    「分管院领导审批」串到「承办部门分管院领导审批」；
+  - `pages/jjjc_purchase_audit.py`：`pass_director` 先填 `#directorOpinionInput`，点通过后同时兼容旧 prompt
+    与新 msg；遇到“请先完成签名”时尝试复用本人常用签名（无常用签名则明确报错）；
+  - 单测：新增 `tests/unit/test_bt13_nodes.py`；`test_approval_options.py` 补 `match_todo_row`（精确优先/包含兜底/过滤）。
+- 验证：`pytest -q tests/unit` **49 passed**；本地全量**未跑通**（12-08 本地栈未启动，
+  `127.0.0.1` 连接被拒，smoke 全 ERROR，与本次改动无关）；线上待 `--from S20` 续跑验证。
+

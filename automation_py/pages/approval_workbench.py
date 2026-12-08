@@ -8,7 +8,9 @@
   底部【提交】.layui-layer-btn0 / 【返回】.layui-layer-btn1；提交前有 layer.confirm 二次确认；
 - 弹窗内：审核结果 radio name=auditResult（Layui 重绘，点 + .layui-form-radio）、意见 #commentTextarea、
   BT6 采购办节点出现评标方式 select#bidEvaluationFormSelect（选“通过”后才显示）、
-  BT13 采购办节点出现选人 select#handlerUserSelect（候选异步加载后会重绘）；
+  BT13 选“采购办干事”的 select#handlerUserSelect（候选异步加载后会重绘）。BT13 选人位置随类别不同：
+  紧急短链(<3万) 在「采购办主任审批」节点（有通过/驳回）；普通/紧急≥3万 在末节点
+  「采购办主任指定采购办干事」（assign_only：没有通过/驳回，只有选人 + 提交）；
 - BT13 待办行没有申请单号列，因此用“拦截待办列表响应 → 按 taskId 找 records 下标 = 行 data-index”定位。
 """
 from __future__ import annotations
@@ -95,38 +97,78 @@ class ApprovalWorkbenchPage:
 
     def fill_dialog(self, dialog, comment: str, bid_evaluation_form: str = "",
                     handler_user_id: str = "") -> None:
-        # 审核结果：通过（原生 radio 被 Layui 隐藏，点渲染节点）
-        radio = 'input[name="auditResult"][value="1"]'
-        dialog.locator(f"{radio} + .layui-form-radio").first.click()
-        dialog.wait_for_function(
-            "(s) => { const el = document.querySelector(s); return !!el && el.checked; }",
-            arg=radio, timeout=5000,
-        )
+        self._choose_pass(dialog)
         if comment:
-            dialog.fill("#commentTextarea", comment)
+            self._fill_comment(dialog, comment)
         if bid_evaluation_form:
             row = dialog.locator("tr.bid-evaluation-form-row")
             row.wait_for(state="visible", timeout=10000)
             self._select_layui_option(dialog, "#bidEvaluationFormSelect", bid_evaluation_form)
-        if handler_user_id:
-            handler = dialog.locator("#handlerUserSelect")
-            handler.wait_for(state="attached", timeout=15000)
-            self._select_layui_option(dialog, "#handlerUserSelect", handler_user_id)
+        self._fill_handler(dialog, handler_user_id=handler_user_id, required=True)
+
+    @staticmethod
+    def _choose_pass(dialog) -> None:
+        """勾“通过”：原生 radio 被 Layui 隐藏，点渲染节点后校验已选中。"""
+        radio = 'input[name="auditResult"][value="1"]'
+        choice = dialog.locator(f"{radio} + .layui-form-radio")
+        choice.first.wait_for(state="visible", timeout=15000)
+        choice.first.click()
+        dialog.wait_for_function(
+            "(s) => { const el = document.querySelector(s); return !!el && el.checked; }",
+            arg=radio, timeout=5000,
+        )
+
+    @staticmethod
+    def _fill_comment(dialog, comment: str) -> None:
+        box = dialog.locator("#commentTextarea")
+        if box.count() > 0:
+            box.fill(comment)
+
+    def _fill_handler(self, dialog, handler_keyword: str = "", handler_user_id: str = "",
+                      required: bool = True, probe_ms: int = 5000) -> str:
+        """选人：handler_keyword 按文案选、handler_user_id 按值选。
+
+        required=False：本节点可能没有选人框（BT13 采购办主任审批只在紧急短链出现），
+        没有就跳过；required=True：没有选人框直接报错（BT13 末节点必须指定干事）。
+        """
+        if not handler_keyword and not handler_user_id:
+            return ""
+        handler = dialog.locator("#handlerUserSelect")
+        try:
+            handler.wait_for(state="attached", timeout=15000 if required else probe_ms)
+        except Exception:  # noqa: BLE001 - 非必选节点没有该控件属正常
+            if required:
+                raise AssertionError("本节点应选采购办干事，但弹窗里没有 #handlerUserSelect") from None
+            print("[审批] 本节点无选人控件，跳过指定经办人")
+            return ""
+        if handler_keyword:
+            return self._select_layui_option_by_text(dialog, "#handlerUserSelect", handler_keyword)
+        self._select_layui_option(dialog, "#handlerUserSelect", handler_user_id)
+        return handler_user_id
+
+    def _wait_dialog_closed(self, timeout_s: int = 15) -> None:
+        deadline = time.time() + timeout_s
+        while time.time() < deadline and self.page.locator(DIALOG_SELECTOR).count() > 0:
+            self.page.wait_for_timeout(200)
 
     def submit_dialog(self, dialog) -> str:
-        """点弹窗底部【提交】→ 二次确认【确定】→ 等“办理成功”且弹窗关闭。"""
+        """点弹窗底部【提交】→ 二次确认【确定】→ 等“办理成功”，并等弹窗关闭。
+
+        部分节点（如“仅指定采购办干事”）提交后不弹二次确认、直接提示成功，两种都接受。
+        """
         js_click(self.page.locator(f"{DIALOG_SELECTOR} .layui-layer-btn0"))
-        kind, hint = confirm_or_msg(self.page, dialog, timeout_ms=10000)
+        kind, hint = confirm_or_msg(self.page, dialog, timeout_ms=15000)
         if kind == "msg":
+            if "办理成功" in hint:
+                self._wait_dialog_closed()
+                return hint
             raise AssertionError(f"审批提交被前端校验拦下：{hint}")
         if kind != "confirm":
-            raise AssertionError("审批提交后未出现确认框")
+            raise AssertionError("审批提交后既未出现确认框也未出现提示")
         msg = browser_helpers.wait_for_msg(self.page, dialog, timeout_ms=8000)
         if "办理成功" not in msg:
             raise AssertionError(f"审批提交未成功：{msg or '无提示信息'}")
-        deadline = time.time() + 15
-        while time.time() < deadline and self.page.locator(DIALOG_SELECTOR).count() > 0:
-            self.page.wait_for_timeout(200)
+        self._wait_dialog_closed()
         return msg
 
     def complete(self, task_id: str, comment: str, bid_evaluation_form: str = "",
@@ -161,9 +203,37 @@ class ApprovalWorkbenchPage:
                 }).filter(r => r.processName || r.taskName)"""
         )
 
+    @staticmethod
+    def match_todo_row(rows: list[dict], request_code: str = "", process_name: str = "",
+                       task_name: str = "") -> dict | None:
+        """在待办行里找目标行：申请编号精确 + 流程名称包含 + 任务名称匹配。
+
+        任务名优先“完全相同”，没有才退化为“包含”。否则「分管院领导审批」会先命中
+        「承办部门分管院领导审批」、「采购办主任」会命中「采购办主任指定采购办干事」。
+        """
+
+        def matches(row: dict, exact_task: bool) -> bool:
+            if request_code and request_code not in (row.get("requestCode") or ""):
+                return False
+            if process_name and process_name not in (row.get("processName") or ""):
+                return False
+            if task_name:
+                actual = row.get("taskName") or ""
+                if exact_task and actual != task_name:
+                    return False
+                if not exact_task and task_name not in actual:
+                    return False
+            return True
+
+        for exact in (True, False):
+            for row in rows:
+                if matches(row, exact):
+                    return row
+        return None
+
     def find_todo_index(self, request_code: str = "", process_name: str = "",
                         task_name: str = "", timeout_s: int = 60) -> int:
-        """按行内容找待办行（不靠接口 taskId）：申请编号精确 + 流程名称/任务名称包含。"""
+        """按行内容找待办行（不靠接口 taskId）：申请编号精确 + 流程/任务名称匹配。"""
         deadline = time.time() + timeout_s
         last: list[dict] = []
         while True:
@@ -171,14 +241,10 @@ class ApprovalWorkbenchPage:
             self.page.wait_for_timeout(1200)
             for turn in range(3):
                 last = self.todo_rows()
-                for row in last:
-                    if request_code and request_code not in (row.get("requestCode") or ""):
-                        continue
-                    if process_name and process_name not in (row.get("processName") or ""):
-                        continue
-                    if task_name and task_name not in (row.get("taskName") or ""):
-                        continue
-                    index = int(row["index"])
+                hit = self.match_todo_row(last, request_code=request_code,
+                                          process_name=process_name, task_name=task_name)
+                if hit is not None:
+                    index = int(hit["index"])
                     self.todo.locator(
                         f'.layui-table-main tbody tr[data-index="{index}"]'
                     ).wait_for(state="visible", timeout=READY_TIMEOUT_MS)
@@ -235,31 +301,28 @@ class ApprovalWorkbenchPage:
 
     def complete_ui(self, request_code: str = "", process_name: str = "", task_name: str = "",
                     comment: str = "", bid_evaluation_form: str = "",
-                    handler_keyword: str = "", handler_user_id: str = "") -> str:
-        """办理一条待办（纯 UI 定位）：按行内容找行 → 办理 → 通过 → 提交。"""
-        index = self.find_todo_index(request_code=request_code, process_name=process_name,
-                                     task_name=task_name)
-        dialog = self.open_dialog(index)
-        radio = 'input[name="auditResult"][value="1"]'
-        dialog.locator(f"{radio} + .layui-form-radio").first.click()
-        dialog.wait_for_function(
-            "(s) => { const el = document.querySelector(s); return !!el && el.checked; }",
-            arg=radio, timeout=5000,
-        )
-        if comment:
-            dialog.fill("#commentTextarea", comment)
-        if bid_evaluation_form:
-            row = dialog.locator("tr.bid-evaluation-form-row")
-            row.wait_for(state="visible", timeout=10000)
-            self._select_layui_option(dialog, "#bidEvaluationFormSelect", bid_evaluation_form)
-        if handler_keyword:
-            handler = dialog.locator("#handlerUserSelect")
-            handler.wait_for(state="attached", timeout=15000)
-            self._select_layui_option_by_text(dialog, "#handlerUserSelect", handler_keyword)
-        elif handler_user_id:
-            handler = dialog.locator("#handlerUserSelect")
-            handler.wait_for(state="attached", timeout=15000)
-            self._select_layui_option(dialog, "#handlerUserSelect", handler_user_id)
-        msg = self.submit_dialog(dialog)
-        browser_helpers.close_all_layers(self.page)
-        return msg
+                    handler_keyword: str = "", handler_user_id: str = "",
+                    assign_only: bool = False, handler_required: bool = True) -> str:
+        """办理一条待办（纯 UI 定位）：按行内容找行 → 办理 → 通过 → 提交。
+
+        assign_only：只指定人员、没有通过/驳回单选（BT13 末节点“采购办主任指定采购办干事”）；
+        handler_required：本节点是否必须选人，False 时“有选人框就选、没有就跳过”。
+        """
+        try:
+            index = self.find_todo_index(request_code=request_code, process_name=process_name,
+                                         task_name=task_name)
+            dialog = self.open_dialog(index)
+            if not assign_only:
+                self._choose_pass(dialog)
+            if comment:
+                self._fill_comment(dialog, comment)
+            if bid_evaluation_form:
+                row = dialog.locator("tr.bid-evaluation-form-row")
+                row.wait_for(state="visible", timeout=10000)
+                self._select_layui_option(dialog, "#bidEvaluationFormSelect", bid_evaluation_form)
+            self._fill_handler(dialog, handler_keyword=handler_keyword,
+                               handler_user_id=handler_user_id, required=handler_required)
+            return self.submit_dialog(dialog)
+        finally:
+            # 失败也必须收弹层：遗留的 layui-layer-shade 会挡住下一次 #searchBtn 点击
+            browser_helpers.close_all_layers(self.page)

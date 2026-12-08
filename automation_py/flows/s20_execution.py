@@ -1,23 +1,43 @@
-"""S20 采购执行申请 + BT13（纯 UI）：草稿提交 → 承办主任 → 分管院领导 → 采购办主任（选经办人）
-→ 分管领导 → 分管院领导 → 采购申请 采购中 / 执行项目 审批通过。"""
+"""S20 采购执行申请 + BT13（纯 UI）：草稿提交 → BT13 各节点 → 采购申请 采购中 / 执行项目 审批通过。
+
+2026-12-08 起线上 BT13 改为 6 节点（紧急短链 <3万 仍是 5 节点）：
+  承办部门主任审批 → 承办部门分管院领导审批 → 采购办主任审批 → 分管领导审批 → 分管院领导审批
+  → 采购办主任指定采购办干事（末节点：只选人，没有通过/驳回）
+「选采购办干事」的位置随类别不同（线上 WorkflowServiceImpl#isPurchaseExecutionHandlerSelectionTask）：
+  紧急短链(<3万) 在「采购办主任审批」；普通/紧急≥3万 在末节点。
+本地参考栈仍是 5 节点（选人挂在采购办主任审批），所以节点表按新流程列全，缺失的节点自动跳过。
+"""
 from __future__ import annotations
 
 from core.assert_helper import assert_true
 from flows import ui_state
 from flows.approval_ui import approve_task, todo_node, wait_todo
-from flows.common import wait_until
 
 BT13_PROCESS = "BT13采购执行申请审批"
 
 
-def _bt13_nodes(request_code: str, project_code: str) -> list[tuple[str, str, object, str, bool]]:
-    """BT13 待办定位参数（任务名称用关键字，页面按“包含”匹配）。"""
+def _bt13_nodes(sessions: dict) -> list[dict]:
+    """BT13 节点表：定位参数 + 办理方式（任务名称用关键字，页面按“包含”匹配）。
+
+    mode=approve：点通过 + 提交；mode=assign_handler：只选人 + 提交（无通过/驳回）。
+    handler=required/optional/none：本节点是否/可能选采购办干事。
+    """
     return [
-        ("node1", "承办部门主任", None, "自动化测试-执行申请主任审批", False),
-        ("node2", "承办部门分管院领导", None, "自动化测试-分管院领导审批", False),
-        ("node3", "采购办主任", None, "自动化测试-采购办主任审批", True),
-        ("node4", "分管领导", None, "自动化测试-分管领导审批", False),
-        ("node5", "分管院领导", None, "自动化测试-分管院领导审批", False),
+        {"key": "node1", "task": "承办部门主任审批", "session": sessions["director"],
+         "comment": "自动化测试-执行申请主任审批", "mode": "approve", "handler": "none"},
+        {"key": "node2", "task": "承办部门分管院领导审批", "session": sessions["dept_leader"],
+         "comment": "自动化测试-分管院领导审批", "mode": "approve", "handler": "none"},
+        # 紧急短链(<3万)在本节点选人；普通/紧急≥3万 没有选人框
+        {"key": "node3", "task": "采购办主任审批", "session": sessions["procurement_director"],
+         "comment": "自动化测试-采购办主任审批", "mode": "approve", "handler": "optional"},
+        {"key": "node4", "task": "分管领导审批", "session": sessions["vice_leader"],
+         "comment": "自动化测试-分管领导审批", "mode": "approve", "handler": "none"},
+        {"key": "node5", "task": "分管院领导审批", "session": sessions["vice_president"],
+         "comment": "自动化测试-分管院领导审批", "mode": "approve", "handler": "none"},
+        # 末节点：只指定采购办干事（没有通过/驳回按钮）
+        {"key": "node6", "task": "采购办主任指定采购办干事",
+         "session": sessions["procurement_director"],
+         "comment": "自动化测试-指定采购办干事", "mode": "assign_handler", "handler": "required"},
     ]
 
 
@@ -45,37 +65,34 @@ def s20_execution(applicant_session, director_session, dept_leader_session,
     print("[S20] 已提交执行审批，进入 BT13")
 
     handler_keyword = ctx.get("execution_handler") or "采购办经办人"
-    nodes = _bt13_nodes(ctx["request_code"], project_code)
-    sessions = [director_session, dept_leader_session, procurement_director_session,
-                vice_leader_session, vice_president_session]
+    sessions = {
+        "director": director_session,
+        "dept_leader": dept_leader_session,
+        "procurement_director": procurement_director_session,
+        "vice_leader": vice_leader_session,
+        "vice_president": vice_president_session,
+    }
+    nodes = _bt13_nodes(sessions)
     done_nodes = ctx.setdefault("bt13_done", [])
-    for pos, (key, label, _ignored, comment, need_handler) in enumerate(nodes):
-        if key in done_nodes:
-            print(f"[S20] BT13 {label} 已办理过，跳过")
+    for pos, node in enumerate(nodes):
+        if node["key"] in done_nodes:
+            print(f"[S20] BT13 {node['task']} 已办理过，跳过")
             continue
-        session = sessions[pos]
-        node = todo_node(request_code=ctx["request_code"], process_name=BT13_PROCESS,
-                         task_name=label)
         try:
-            wait_todo(session, node, timeout_s=40)
+            _wait_bt13(node, ctx)
         except LookupError:
-            # BT13 行的申请编号可能退化为执行项目编号，或本节点已办完 → 用流程+任务名称再判定
-            node = todo_node(request_code="", process_name=BT13_PROCESS, task_name=label)
-            try:
-                wait_todo(session, node, timeout_s=10)
-            except LookupError:
-                if _later_bt13_exists(nodes[pos + 1:], sessions):
-                    print(f"[S20] BT13 {label} 待办已消失且后续节点已出现，视为已办理，跳过")
-                    done_nodes.append(key)
-                    continue
-                raise
-        if need_handler:
-            approve_task(session, node, comment, handler_keyword=handler_keyword, ctx=ctx)
-            print(f"[S20] 采购办主任已指定执行经办人：{handler_keyword}")
-        else:
-            approve_task(session, node, comment, ctx=ctx)
-            print(f"[S20] {label}审批通过")
-        done_nodes.append(key)
+            if node["mode"] == "assign_handler" and _purchasing_started(applicant_session, ctx):
+                # 旧流程（5 节点）没有末节点，上一节点通过后申请单已直接到采购中
+                print(f"[S20] 旧流程无「{node['task']}」节点且申请单已到采购中，跳过")
+                done_nodes.append(node["key"])
+                continue
+            if _later_bt13_exists(nodes[pos + 1:]):
+                print(f"[S20] BT13 {node['task']} 待办已消失且后续节点已出现，视为已办理，跳过")
+                done_nodes.append(node["key"])
+                continue
+            raise
+        _complete_bt13(node, handler_keyword, ctx)
+        done_nodes.append(node["key"])
 
     ui_state.wait_request_status(
         applicant_session, ctx["project_name"], (ui_state.REQ_PURCHASING,),
@@ -90,6 +107,49 @@ def s20_execution(applicant_session, director_session, dept_leader_session,
     ctx["procurement_started"] = True
     ctx["execution_project_code"] = project_code
     return ctx
+
+
+def _wait_bt13(node: dict, ctx: dict) -> None:
+    """等该节点的待办行：先按申请单号，退化为按流程+任务名称。"""
+    try:
+        wait_todo(node["session"],
+                  todo_node(request_code=ctx["request_code"], process_name=BT13_PROCESS,
+                            task_name=node["task"]),
+                  timeout_s=40)
+    except LookupError:
+        # BT13 行的申请编号可能退化为执行项目编号，或本节点已办完 → 用流程+任务名称再判定
+        wait_todo(node["session"],
+                  todo_node(request_code="", process_name=BT13_PROCESS, task_name=node["task"]),
+                  timeout_s=10)
+
+
+def _node_task(node: dict, ctx: dict) -> dict:
+    return todo_node(request_code=ctx["request_code"], process_name=BT13_PROCESS,
+                     task_name=node["task"])
+
+
+def _complete_bt13(node: dict, handler_keyword: str, ctx: dict) -> None:
+    """按节点类型办理：普通审批 / 审批+可能选人 / 仅指定干事。"""
+    task = _node_task(node, ctx)
+    if node["mode"] == "assign_handler":
+        approve_task(node["session"], task, node["comment"], handler_keyword=handler_keyword,
+                     assign_only=True, handler_required=True)
+        print(f"[S20] 采购办主任已指定执行经办人：{handler_keyword}")
+        return
+    if node["handler"] == "optional":
+        approve_task(node["session"], task, node["comment"], handler_keyword=handler_keyword,
+                     handler_required=False)
+        print(f"[S20] {node['task']}审批通过")
+        return
+    approve_task(node["session"], task, node["comment"])
+    print(f"[S20] {node['task']}审批通过")
+
+
+def _purchasing_started(applicant_session, ctx: dict) -> bool:
+    try:
+        return ui_state.request_status(applicant_session, ctx["project_name"]) == ui_state.REQ_PURCHASING
+    except Exception:  # noqa: BLE001 - 读状态失败按“未完成”处理，让主流程报错
+        return False
 
 
 def _wait_execution_approved(applicant_session, ctx: dict, timeout_s: int = 180) -> None:
@@ -110,15 +170,15 @@ def _wait_execution_approved(applicant_session, ctx: dict, timeout_s: int = 180)
     raise AssertionError(f"采购申请已到采购中，但执行项目仍停在审批中（最后状态 {last!r}）")
 
 
-def _later_bt13_exists(later_nodes, sessions) -> bool:
+def _later_bt13_exists(later_nodes: list[dict]) -> bool:
     from pages.approval_workbench import ApprovalWorkbenchPage
 
-    for pos, (key, label, _ignored, _comment, _need) in enumerate(later_nodes):
+    for node in later_nodes:
         try:
-            page = ApprovalWorkbenchPage(sessions[pos])
+            page = ApprovalWorkbenchPage(node["session"])
             page.find_todo_index(request_code="", process_name=BT13_PROCESS,
-                                 task_name=label, timeout_s=8)
+                                 task_name=node["task"], timeout_s=8)
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - 单个节点探测失败继续看下一个
             continue
     return False

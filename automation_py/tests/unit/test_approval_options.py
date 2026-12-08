@@ -1,9 +1,10 @@
-"""审批弹窗下拉选人：按关键字选，避免选中数字后缀的近似项。"""
+"""审批弹窗：下拉选人（按关键字）+ 待办行定位（任务名精确优先）。"""
 from __future__ import annotations
 
 from pages.approval_workbench import ApprovalWorkbenchPage
 
 pick = ApprovalWorkbenchPage.pick_option_index
+match = ApprovalWorkbenchPage.match_todo_row
 
 
 def test_prefers_without_numeric_suffix():
@@ -28,3 +29,33 @@ def test_no_match_returns_minus_one():
 def test_empty_keyword_takes_first():
     assert pick(["甲", "乙"], "") == 0
     assert pick([], "") == -1
+
+
+def _row(index: int, task: str, request_code: str = "FW-YWB-CG20260139",
+         process: str = "BT13采购执行申请审批") -> dict:
+    return {"index": str(index), "taskName": task, "requestCode": request_code,
+            "processName": process}
+
+
+def test_match_prefers_exact_task_name_over_contains():
+    """「分管院领导审批」不能先命中「承办部门分管院领导审批」。"""
+    rows = [_row(1, "承办部门分管院领导审批"), _row(5, "分管院领导审批")]
+    hit = match(rows, process_name="BT13", task_name="分管院领导审批")
+    assert hit is not None and hit["index"] == "5"
+
+
+def test_match_falls_back_to_contains():
+    rows = [_row(3, "采购办主任审批")]
+    hit = match(rows, process_name="BT13", task_name="采购办主任")
+    assert hit is not None and hit["index"] == "3"
+
+
+def test_match_filters_by_request_code_and_process():
+    rows = [_row(0, "承办部门主任审批", request_code="FW-YWB-CG20260001"),
+            _row(1, "承办部门主任审批", request_code="FW-YWB-CG20260139"),
+            _row(2, "承办部门主任审批", request_code="FW-YWB-CG20260139", process="BT14编制文件审批")]
+    hit = match(rows, request_code="FW-YWB-CG20260139", process_name="BT13",
+                task_name="承办部门主任审批")
+    assert hit is not None and hit["index"] == "1"
+    assert match(rows, request_code="FW-YWB-CG20269999") is None
+    assert match([], task_name="任意") is None

@@ -5,8 +5,11 @@
 - 审理弹窗挂在 top（layer iframe review.html）；审理页内部的模板选择/报告编辑器 layer 挂在 **review iframe** 内；
 - 审计报告编辑器 iframe = purchaseAudit/reportEditor.html，就绪看 #state 含“可编辑”且 #editor iframe 出现；
   点 #saveReportBtn 后编辑器自动关窗，审理页报告卡变“已保存”；
-- 主任办理 iframe = purchaseAudit/detail.html，#directorActionBar.is-visible 出现后点 #directorPassBtn，
-  意见 prompt 挂 top（.layui-layer-prompt .layui-layer-input）。
+- 主任办理 iframe = purchaseAudit/detail.html，#directorActionBar.is-visible 出现后填意见并点 #directorPassBtn：
+  新 UI 意见框在详情页内（#directorOpinionInput），点通过直接提交并 msg「主任审批通过」；
+  旧 UI 点通过后弹 .layui-layer-prompt 填意见再确定。两种都兼容。
+  2026-12 起新 UI 还要求先签名（#directorScanSignBtn：手机扫码 / 复用本人常用签名），
+  自动化优先复用常用签名，没有可用签名时明确报错。
 """
 from __future__ import annotations
 
@@ -125,20 +128,65 @@ class JjjcPurchaseAuditPage:
         return self.status_of(project_name)
 
     def pass_director(self, project_name: str, opinion: str = "自动化测试-审计通过") -> str:
-        """主任办理：详情页 → 通过 → prompt 填意见 → 确定。"""
+        """主任办理通过：意见填详情页（新 UI）或 prompt（旧 UI），再点【通过】。"""
         self.search(project_name)
         js_click(self._row_action(project_name, "handle"))
         detail = browser_helpers.get_frame(self.page, DETAIL_URL_PATTERN, timeout_ms=30000)
         detail.locator("#directorActionBar.is-visible").wait_for(state="visible", timeout=30000)
+        self._fill_director_opinion(detail, opinion)
         js_click(detail.locator("#directorPassBtn"))
-        prompt = self.page.locator(".layui-layer-prompt")
-        prompt.wait_for(state="visible", timeout=15000)
-        prompt.locator(".layui-layer-input").fill(opinion)
-        js_click(prompt.locator(".layui-layer-btn0"))
-        msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=20000)
+        msg = self._collect_director_result(opinion)
+        if "请先完成签名" in msg:
+            msg = self._reuse_director_signature(detail, opinion)
         if "主任审批通过" not in msg:
             raise AssertionError(f"主任审批未成功：{msg or '无提示信息'}")
         self.page.wait_for_timeout(800)
         browser_helpers.close_all_layers(self.page)
         self.search(project_name)
         return self.status_of(project_name)
+
+    @staticmethod
+    def _fill_director_opinion(detail, opinion: str) -> None:
+        """新 UI 意见框在详情页内；旧 UI 没有该框，靠点通过后的 prompt 收集。"""
+        box = detail.locator("#directorOpinionInput")
+        if box.count() > 0:
+            box.fill(opinion)
+
+    def _collect_director_result(self, opinion: str, timeout_s: int = 20) -> str:
+        """兼容两种主任通过交互并返回提示文案。
+
+        - 旧 UI：点【通过】→ 弹 .layui-layer-prompt 填意见 → 确定；
+        - 新 UI：点【通过】→ 直接用页面内意见提交 → msg「主任审批通过」。
+        """
+        prompt = self.page.locator(".layui-layer-prompt")
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            if prompt.count() > 0 and prompt.first.is_visible():
+                prompt.first.locator(".layui-layer-input").fill(opinion)
+                js_click(prompt.first.locator(".layui-layer-btn0"))
+                return browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=20000)
+            msg = self.page.locator(".layui-layer-msg")
+            if msg.count() > 0:
+                return (msg.last.inner_text() or "").strip()
+            self.page.wait_for_timeout(300)
+        return browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=5000)
+
+    def _reuse_director_signature(self, detail, opinion: str) -> str:
+        """新 UI 要求先签名：复用本人常用签名后重试【通过】；没有常用签名需手机扫码，自动化不支持。"""
+        sign_btn = detail.locator("#directorScanSignBtn")
+        if sign_btn.count() == 0:
+            raise AssertionError("主任审批要求先签名，但详情页没有“扫码签名”入口")
+        js_click(sign_btn)
+        reuse = self.page.locator(
+            "a.layui-layer-btn0, a.layui-layer-btn1, a.layui-layer-btn2").filter(has_text="复用签名")
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if reuse.count() > 0:
+                js_click(reuse.first)
+                break
+            self.page.wait_for_timeout(300)
+        else:
+            raise AssertionError("主任审批要求先签名，但未出现“复用签名”选项（需手机扫码，自动化暂不支持）")
+        self.page.wait_for_timeout(800)
+        js_click(detail.locator("#directorPassBtn"))
+        return self._collect_director_result(opinion, timeout_s=10)
