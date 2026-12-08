@@ -176,7 +176,7 @@ class JjjcPurchaseAuditPage:
             js_click(sign_btn)
             deadline = time.time() + 20
             while time.time() < deadline:
-                if self._try_reuse_signature():
+                if self._try_reuse_signature(frame):
                     break
                 if tokens:
                     self._sign_by_scan_page(tokens[0])
@@ -207,14 +207,21 @@ class JjjcPurchaseAuditPage:
             self.page.wait_for_timeout(300)
         return False
 
-    def _try_reuse_signature(self) -> bool:
-        """账户有常用签名时弹窗按钮是「复用签名 / 重新扫码 / 取消」，点复用即可。"""
-        reuse = self.page.locator(
-            "a.layui-layer-btn0, a.layui-layer-btn1, a.layui-layer-btn2").filter(has_text="复用签名")
-        if reuse.count() == 0:
-            return False
-        js_click(reuse.first)
-        return True
+    def _try_reuse_signature(self, frame=None) -> bool:
+        """账户有常用签名时的弹层按钮是「复用签名 / 重新扫码 / 取消」，点复用即可。
+
+        弹层在哪个文档不固定：审计员那层开在审理 iframe 内，主任那层是详情页自己的 layer，
+        所以先查传入的 frame，再回退查顶层页面。
+        """
+        for holder in (frame, self.page):
+            if holder is None:
+                continue
+            reuse = holder.locator(
+                "a.layui-layer-btn0, a.layui-layer-btn1, a.layui-layer-btn2").filter(has_text="复用签名")
+            if reuse.count() > 0:
+                js_click(reuse.first)
+                return True
+        return False
 
     def _sign_by_scan_page(self, token: str) -> None:
         """在第二个标签页打开扫码签名页，用鼠标手写一笔后确认（等价于手机扫码）。"""

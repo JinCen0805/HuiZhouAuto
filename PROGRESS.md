@@ -630,3 +630,21 @@
   S18（发起+五方审查）48.6s、S19 51.0s、S20 79.5s，`status=9 采购中`；只读复核 PASS
   （purchaseMethod=1、子包 3、预算计划 3、approvalStatus=3、执行项目 EP-20261213 A6、经办人 cy-cgb-jbr）。
 
+### 2026-12-08 傍晚：复用签名的弹层在审理 iframe 内
+
+- 现象（`reports/UI自动化-20261208-154344-qkn`，方式 7 院内议价，单 `HW-YWB-CG20260227`）：
+  S16 报 `auditor 签名弹窗未出现：既没有可复用的常用签名，也没拿到扫码 token`。
+- 根因：审计员账号在上一轮“扫码页手写”时勾了“保存为常用签名”，这次 `auditor/accountSignature`
+  返回 `saved=true`，页面走「复用常用签名」分支；该弹层开在**审理 iframe 内部**
+  （实测：顶层 `.layui-layer` 只有审理弹窗，iframe 内才有 `.auditor-account-sign-dialog` +
+  按钮「复用签名/重新扫码/取消」）。`_try_reuse_signature` 只在顶层找，于是既点不到复用，
+  也不会触发 signQr，20s 后报错。
+- 修复：`_try_reuse_signature(frame)` 先查传入的审理/详情 iframe，再回退顶层页面。
+- 验证：`pytest -q tests/unit` 51 passed（干净环境；在同一条 shell 里设了 `HP_ENV=online` 会让
+  `test_env_file` 两个用例失败，是环境变量污染，不是回归）；线上 `--from S16` 续跑
+  `HW-YWB-CG20260227`（方式 7 / 院内议价 / 3 子包）**success**：S16 25.8s、S18 37.8s、
+  S19 60.8s、S20 87.6s，`status=9 采购中`；只读复核 PASS（purchaseMethod=7、
+  inHospitalPriceType=1、子包 3、预算计划 3、执行项目 EP-20261215 A7、经办人 cy-cgb-jbr）。
+- 已知偶发：S19 首轮 `审批提交未成功：无提示信息`（BT6 承办部门主任节点的确认框点了但 8s 内没等到
+  “办理成功”提示），重试走“已在审批中/已办理过”分支后通过；重试机制已覆盖，暂不单独处理。
+
