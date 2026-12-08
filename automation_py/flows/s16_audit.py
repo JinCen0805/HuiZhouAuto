@@ -1,10 +1,10 @@
 """S16 采购文件审计（纯 UI）：HP 编辑送审报告 → 推送主任复核 → 主任复核 → 推送审计；
-纪检 审理（OnlyOffice 报告保存）→ 提交主任审批 → 主任办理通过。
+纪检 主审提交复核 → 复核审计员通过 → 主任办理通过。
 
 所有状态判定读页面列表文案：
 - HP 审计管理（承办干事视角）：待推送 / 主任复核中 / 主任复核通过，待推送 / 审计中 / 已通过 / 被退回 / 已驳回；
 - HP 审计管理（主任视角）：待复核 / 已推送 / 已通过 / 被退回；
-- 纪检 采购专项审计：待审理 / 待主任审批 / 已通过 / 已退回 / 主任驳回待修改。
+- 纪检 采购专项审计：待审理 / 待审计复核 / 待主任审批 / 已通过 / 已退回 / 主任驳回待修改 / 复核驳回待修改。
 """
 from __future__ import annotations
 
@@ -23,9 +23,21 @@ def _jjjc_audit_status(session, project_name: str) -> str:
     return JjjcPurchaseAuditPage(session).status_of(project_name)
 
 
+def _reviewer_keyword(session) -> str:
+    """复核审计员候选的匹配关键字：默认“审计员乙”，可用 HP_AUDIT_REVIEWER_KEYWORD 覆盖。"""
+    cfg = getattr(session, "cfg", None)
+    value = ""
+    if cfg is not None:
+        try:
+            value = cfg.env("HP_AUDIT_REVIEWER_KEYWORD") or ""
+        except Exception:  # noqa: BLE001 - 读配置失败用默认值
+            value = ""
+    return value.strip() or "审计员乙"
+
+
 def s16_audit(hp_session, auditor_session, audit_director_session,
-              dept_director_session, ctx: dict) -> dict:
-    """完成审计推送、报告保存、审理与主任审批。"""
+              dept_director_session, ctx: dict, reviewer_session=None) -> dict:
+    """完成审计推送、报告保存、主审提交、复核、主任审批。"""
     # 仅本地环境需要同步审计账号在纪检平台的登录 key（DB9→DB7）
     is_local = bool(getattr(getattr(hp_session, "cfg", None), "is_local", False))
     if is_local:
@@ -46,7 +58,8 @@ def s16_audit(hp_session, auditor_session, audit_director_session,
         ctx["audit_passed"] = True
         return ctx
 
-    _ui_audit_flow(hp_session, auditor_session, audit_director_session, dept_director_session, ctx)
+    _ui_audit_flow(hp_session, auditor_session, audit_director_session, dept_director_session,
+                   reviewer_session, ctx)
     final_text = ui_state.wait_request_status(
         hp_session, ctx["project_name"],
         (ui_state.REQ_WAIT_REVIEW, ui_state.REQ_REVIEWING, ui_state.REQ_WAIT_METHOD),
@@ -57,7 +70,7 @@ def s16_audit(hp_session, auditor_session, audit_director_session,
 
 
 def _ui_audit_flow(hp_session, auditor_session, audit_director_session,
-                   dept_director_session, ctx: dict) -> None:
+                   dept_director_session, reviewer_session, ctx: dict) -> None:
     from pages.audit_management import AuditManagementPage
     from pages.jjjc_purchase_audit import JjjcPurchaseAuditPage
 
@@ -92,21 +105,31 @@ def _ui_audit_flow(hp_session, auditor_session, audit_director_session,
     else:
         print(f"[S16] 主任视角状态 {director_status!r}，跳过推送审计")
 
-    # ── 纪检侧：审理 + 提交主任审批 ──
+    # ── 纪检侧：主审提交复核 → 复核审计员通过 → 主任审批 ──
+    reviewer_keyword = _reviewer_keyword(auditor_session)
     jjjc_status = _jjjc_audit_status(auditor_session, name)
     if "已通过" in jjjc_status:
         print(f"[S16] 纪检审计已通过（{jjjc_status}），跳过")
         return
-    if "待审理" in jjjc_status or "驳回" in jjjc_status or "退回" in jjjc_status:
+    if any(key in jjjc_status for key in ("待审理", "复核驳回", "主任驳回", "退回")):
         state = JjjcPurchaseAuditPage(auditor_session).review(
-            name, "自动化测试审计意见：同意")
-        print(f"[S16] 审计员审理完成（UI），纪检列表状态：{state}")
+            name, "自动化测试审计意见：同意", reviewer_keyword=reviewer_keyword)
+        print(f"[S16] 主审已提交复核（UI），纪检列表状态：{state}")
+        jjjc_status = state
     else:
-        print(f"[S16] 纪检列表状态 {jjjc_status!r}，跳过审理")
+        print(f"[S16] 纪检列表状态 {jjjc_status!r}，跳过主审审理")
 
-    director_jjjc = _jjjc_audit_status(audit_director_session, name)
-    if "待主任审批" in director_jjjc:
+    if "待审计复核" in jjjc_status:
+        if reviewer_session is None:
+            raise AssertionError(
+                "纪检要求复核审计员复核，但没有配置 auditorReviewer 账号（见 fixtures/accounts.*.json）")
+        state = JjjcPurchaseAuditPage(reviewer_session).reviewer_pass(
+            name, "自动化测试复核意见：同意")
+        print(f"[S16] 复核审计员通过（UI），纪检列表状态：{state}")
+        jjjc_status = state
+
+    if "待主任审批" in jjjc_status:
         state = JjjcPurchaseAuditPage(audit_director_session).pass_director(name)
         print(f"[S16] 审计部主任通过（UI），纪检列表状态：{state}")
     else:
-        print(f"[S16] 纪检主任视角状态 {director_jjjc!r}，跳过主任审批")
+        print(f"[S16] 纪检主任视角状态 {jjjc_status!r}，跳过主任审批")

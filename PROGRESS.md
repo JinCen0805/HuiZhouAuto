@@ -648,3 +648,33 @@
 - 已知偶发：S19 首轮 `审批提交未成功：无提示信息`（BT6 承办部门主任节点的确认框点了但 8s 内没等到
   “办理成功”提示），重试走“已在审批中/已办理过”分支后通过；重试机制已覆盖，暂不单独处理。
 
+### 2026-12-08 晚：纪检审计改三段式（主审 → 复核审计员 → 主任）
+
+- 现象（`reports/UI自动化-20261208-190015-cow`，方式 3，单 `FW-YWB-CG20260141`）：S16 报
+  `提交主任审批未成功：请选择复核审计员`。此前 17:33 的方式 2 单能过，是**改版前**跑的：
+  线上 `review.html` 16:33 还是 3115 字节（只有审计员签名），18:52 同步进来的是 5934 字节
+  （新增复核审计员下拉、按钮改“提交复核”、新增驳回主审/审批历史）。
+- 新流程（后端 `JjjcPurchaseAuditService`，与采购方式无关，方式 1/2/3/4/7 统一）：
+  1. 主审：选复核审计员（`#reviewerUserId`，必选、不能自审、必须是审计员角色）+ 审计意见 +
+     审计员签名 → 提交后状态 6「待审计复核」，提示「已提交复核」；
+  2. 复核审计员（列表 `lay-event="reviewer"`「复核办理」，仅 `reviewerUserId=本人` 且状态 6）：
+     复核意见 + 复核人签名 → 状态 2「待主任审批」，提示「已提交主任审批」；
+  3. 主任：办理通过 → 状态 3「已通过」。
+- 账号侧：候选接口只给「审计员角色且排除主审」。本次用 `sjyy`（显示名 **审计员乙**，
+  userId `a7b1e223…`）做复核人，主审仍是 `sjyj`（审计员甲，本单推送时指定的审计员）。
+  同时修正了 `fixtures/accounts.dev1.json` 里**重复的 `auditor` 键**（sjyj/sjyy 两行，JSON 后者覆盖前者）。
+- 代码：
+  - `core/env_profile.py`：新增 `OPTIONAL_FLOW_ROLES = ("auditorReviewer",)`，账号文件里配了才加载/登录
+    （`accounts()` = 16 必需 + 可选；`extra_accounts()` 不再把它当自检账号）；
+  - `pages/jjjc_purchase_audit.py`：`review()` 增加选复核审计员（`_select_reviewer`，按
+    `HP_AUDIT_REVIEWER_KEYWORD` 匹配候选文案，缺省“审计员乙”）并兼容新旧成功文案；
+    新增 `reviewer_pass()`（列表「复核办理」→ 复核意见 + 复核人签名 → 提交）；
+  - `flows/s16_audit.py`：按「主审 →（待审计复核）复核 →（待主任审批）主任」推进，
+    没配 `auditorReviewer` 时给出明确报错；`flows/orchestrator.py` 传入 `S.get("auditorReviewer")`；
+  - 配置（gitignored）：`fixtures/accounts.dev1.json` 增加 `auditorReviewer: sjyy`；
+    `.env.dev1` 增加 `HP_AUDIT_REVIEWER_KEYWORD=审计员乙`。
+- 验证：`pytest -q tests/unit` 51 passed；线上 `--from S16` 续跑 `FW-YWB-CG20260141` **success**：
+  主审选「审计员乙」→ 待审计复核 → 复核通过 → 待主任审批 → 主任通过，S16 32.4s、S19 31.6s、
+  S20 107.3s，`status=9 采购中`；只读复核 PASS（purchaseMethod=3、子包 3、预算计划 3、
+  执行项目 EP-20261218 A6、经办人 cy-cgb-jbr）。
+

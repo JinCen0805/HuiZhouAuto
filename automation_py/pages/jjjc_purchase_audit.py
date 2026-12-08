@@ -1,7 +1,14 @@
-"""纪检平台「采购专项审计」页（S16，纪检侧）：审理 → 保存审计报告 → 提交主任审批 → 主任办理通过。
+"""纪检平台「采购专项审计」页（S16，纪检侧）：主审提交复核 → 复核审计员通过 → 主任办理通过。
 
 布局要点（openresty c29222ac，DisciplineInspection/view/purchaseAudit/{index,review,detail,reportEditor}.*）：
-- 列表 #auditGrid：行操作 a[lay-event="review"]（审计员“审理/修改审计”）、a[lay-event="handle"]（主任“办理”）；
+- 列表 #auditGrid：行操作 a[lay-event="review"]（主审“审理/修改审计”）、a[lay-event="reviewer"]（复核人“复核办理”，
+  仅 reviewerUserId=当前用户且状态 6 待审计复核时出现）、a[lay-event="handle"]（主任“办理”）；
+- 状态文案（后端 auditStatusName）：1 待审理 / 6 待审计复核 / 2 待主任审批 / 3 已通过 / 4 已退回 /
+  5 主任驳回待修改 / 7 复核驳回待修改；
+- 主审审理页（mode=auditor）：必须选复核审计员 #reviewerUserId，填审计意见 + 审计员签名，
+  提交后提示「已提交复核」；
+- 复核页（review.html?mode=reviewer）：复核意见 + 复核人签名，提交后提示「已提交主任审批」，
+  此时才有 #rejectReviewBtn（驳回主审）；
 - 审理弹窗挂在 top（layer iframe review.html）；审理页内部的模板选择/报告编辑器 layer 挂在 **review iframe** 内；
   2026-12-08 起审理页新增「审计员签名」（#auditorScanSignBtn）：提交前必须复用常用签名或手机扫码手写，
   否则前端拦下「请先完成审计员签名」。自动化优先复用；没有常用签名时用第二个标签页打开
@@ -63,7 +70,7 @@ class JjjcPurchaseAuditPage:
             f'{GRID} .layui-table-fixed-r tbody tr[data-index="{index}"] [lay-event="{event}"]')
         return fixed.first if fixed.count() > 0 else row.locator(f'[lay-event="{event}"]').first
 
-    def review(self, project_name: str, opinion: str) -> str:
+    def review(self, project_name: str, opinion: str, reviewer_keyword: str = "") -> str:
         """审理：选/编辑审计报告 → 保存报告 → 填审计意见 → 提交主任审批。
 
         审计建议数量/单价由页面按后端数据预填（缺省回落报审值），自动化不改动输入框；
@@ -121,13 +128,73 @@ class JjjcPurchaseAuditPage:
             raise AssertionError(f"审计建议数量/单价预填不完整：{total_text.strip()[:120]}")
         review.fill("#auditOpinion", opinion)
 
-        # 2026-12-08 起提交审理要求“审计员签名”，未签会被前端拦下「请先完成审计员签名」
+        # 2026-12-08 起：主审必须指定复核审计员，提交审理还要求“审计员签名”，
+        # 未选/未签会被前端分别拦下「请选择复核审计员」「请先完成审计员签名」
+        self._select_reviewer(review, reviewer_keyword)
         self._ensure_auditor_signature(review)
 
         js_click(review.locator("#saveBtn"))
         msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=30000)
-        if "审理结果保存成功" not in msg:
-            raise AssertionError(f"提交主任审批未成功：{msg or '无提示信息'}")
+        # 新版文案是「已提交复核」，旧版是「审理结果保存成功」
+        if not any(word in msg for word in ("已提交复核", "审理结果保存成功")):
+            raise AssertionError(f"主审提交未成功：{msg or '无提示信息'}")
+        self.page.wait_for_timeout(1000)
+        browser_helpers.close_all_layers(self.page)
+        self.search(project_name)
+        return self.status_of(project_name)
+
+    @staticmethod
+    def _select_reviewer(review, keyword: str = "") -> None:
+        """选复核审计员：优先按文案关键字匹配候选，没有就用第一个候选。"""
+        select = review.locator("#reviewerUserId")
+        if select.count() == 0:
+            return  # 旧版没有这一步
+
+        def candidates() -> list[tuple[str, str]]:
+            options = select.locator("option")
+            pairs: list[tuple[str, str]] = []
+            for i in range(options.count()):
+                value = options.nth(i).get_attribute("value") or ""
+                if value:
+                    pairs.append((value, (options.nth(i).inner_text() or "").strip()))
+            return pairs
+
+        deadline = time.time() + 20
+        pairs: list[tuple[str, str]] = []
+        while time.time() < deadline:
+            pairs = candidates()
+            if pairs:
+                break
+            review.wait_for_timeout(300)
+        else:
+            raise AssertionError("复核审计员下拉一直没有候选（auditorCandidates 为空？）")
+        index = next((i for i, (_v, text) in enumerate(pairs) if keyword and keyword in text), 0)
+        value, text = pairs[index]
+        select.select_option(value=value)
+        print(f"[S16] 复核审计员：{text}")
+
+    def reviewer_pass(self, project_name: str, opinion: str = "自动化测试复核意见：同意") -> str:
+        """复核审计员：列表【复核办理】→ 复核意见 + 复核人签名 → 提交主任审批。"""
+        self.search(project_name)
+        try:
+            button = self._row_action(project_name, "reviewer")
+        except LookupError:
+            status = self.status_of(project_name)
+            raise AssertionError(
+                f"列表没有【复核办理】按钮：当前用户可能不是本单复核人（状态 {status!r}）") from None
+        js_click(button)
+        review = browser_helpers.get_frame(self.page, REVIEW_URL_PATTERN, timeout_ms=30000)
+        review.locator("#auditOpinion").wait_for(state="visible", timeout=30000)
+        review.locator("#rejectReviewBtn").wait_for(state="visible", timeout=20000)  # 复核模式标志
+        self.page.wait_for_timeout(1200)
+        review.fill("#auditOpinion", opinion)
+        # 复核人签名与主审同一套扫码/复用接口（页面在 reviewer 模式也调 auditor/signQr）
+        self._ensure_signature(review, role="auditor", button="#auditorScanSignBtn",
+                               tip="#auditorSignTip")
+        js_click(review.locator("#saveBtn"))
+        msg = browser_helpers.wait_for_msg(self.page, self.frame, timeout_ms=30000)
+        if "已提交主任审批" not in msg:
+            raise AssertionError(f"复核提交未成功：{msg or '无提示信息'}")
         self.page.wait_for_timeout(1000)
         browser_helpers.close_all_layers(self.page)
         self.search(project_name)

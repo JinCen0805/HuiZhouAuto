@@ -24,12 +24,16 @@ from core.config import PACKAGE_ROOT
 ACCOUNTS_FILE = PACKAGE_ROOT / "fixtures" / "accounts.local.json"
 ACCOUNTS_EXAMPLE = PACKAGE_ROOT / "fixtures" / "accounts.example.json"
 
-# 流程编排用到的 16 个角色（run_full_chain 会按这些键建会话）
+# 流程编排用到的 16 个必需角色（run_full_chain 会按这些键建会话）
 FLOW_ROLES = (
     "applicant", "supervisor", "director", "auditor", "auditDirector", "finance",
     "hpAuditDirector", "procurementDirector", "jjjcDirector", "officeDirector",
     "deptLeader", "viceLeader", "vicePresident", "supplier1", "supplier2", "supplier3",
 )
+
+# 可选角色：账号文件里配了才加载、才登录，没配时流程遇到对应环节会明确报错。
+# auditorReviewer = 纪检审计「复核审计员」（2026-12-08 起主审提交后必须由另一名审计员复核）。
+OPTIONAL_FLOW_ROLES = ("auditorReviewer",)
 
 LOCAL_ACCOUNTS = {
     "applicant": ("cbbm1", "采购交易系统", "承办部门经办"),
@@ -152,17 +156,18 @@ def _overlaid(base: dict[str, tuple[str, str, str]],
 
 
 def accounts() -> dict[str, tuple[str, str, str]]:
-    """流程编排用的 16 个角色，按 FLOW_ROLES 顺序返回。"""
+    """流程编排角色：16 个必需角色 + 账号文件里配置了的可选角色（如 auditorReviewer）。"""
     base = ONLINE_ACCOUNTS if environment() == "online" else LOCAL_ACCOUNTS
-    return _overlaid(base, FLOW_ROLES)
+    return _overlaid(base, FLOW_ROLES + OPTIONAL_FLOW_ROLES)
 
 
 def extra_accounts() -> dict[str, tuple[str, str, str]]:
     """仅自检用的账号（如专家评委）。"""
     file_roles = load_accounts_file()
     merged = dict(EXTRA_ACCOUNTS)
+    skip = set(FLOW_ROLES) | set(OPTIONAL_FLOW_ROLES)
     for role, spec in file_roles.items():
-        if role not in FLOW_ROLES:
+        if role not in skip:
             merged[role] = spec
     for role in list(merged):
         env_user = _setting(f"HP_ACCOUNT_{role.upper()}")
