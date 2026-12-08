@@ -205,16 +205,22 @@ class ApprovalWorkbenchPage:
 
     @staticmethod
     def match_todo_row(rows: list[dict], request_code: str = "", process_name: str = "",
-                       task_name: str = "") -> dict | None:
-        """在待办行里找目标行：申请编号精确 + 流程名称包含 + 任务名称匹配。
+                       task_name: str = "", request_codes: tuple[str, ...] = ()) -> dict | None:
+        """在待办行里找目标行：单号匹配 + 流程名称包含 + 任务名称匹配。
 
-        任务名优先“完全相同”，没有才退化为“包含”。否则「分管院领导审批」会先命中
-        「承办部门分管院领导审批」、「采购办主任」会命中「采购办主任指定采购办干事」。
+        request_code / request_codes：任一命中即可（BT13 行的编号可能退化为执行项目号 EP-…）。
+        给了单号就必须命中，绝不退化成“只按任务名”跨单匹配——否则续跑时会把别人单据的同名待办
+        当成自己的，提交阶段再按本单号找不到而失败。
+        任务名优先“完全相同”，没有才退化为“包含”，避免「分管院领导审批」先命中
+        「承办部门分管院领导审批」、「采购办主任」命中「采购办主任指定采购办干事」。
         """
+        codes = tuple(c for c in (request_code, *request_codes) if c)
 
         def matches(row: dict, exact_task: bool) -> bool:
-            if request_code and request_code not in (row.get("requestCode") or ""):
-                return False
+            if codes:
+                actual_code = row.get("requestCode") or ""
+                if not any(code in actual_code for code in codes):
+                    return False
             if process_name and process_name not in (row.get("processName") or ""):
                 return False
             if task_name:
@@ -232,8 +238,9 @@ class ApprovalWorkbenchPage:
         return None
 
     def find_todo_index(self, request_code: str = "", process_name: str = "",
-                        task_name: str = "", timeout_s: int = 60) -> int:
-        """按行内容找待办行（不靠接口 taskId）：申请编号精确 + 流程/任务名称匹配。"""
+                        task_name: str = "", timeout_s: int = 60,
+                        request_codes: tuple[str, ...] = ()) -> int:
+        """按行内容找待办行（不靠接口 taskId）：单号匹配 + 流程/任务名称匹配。"""
         deadline = time.time() + timeout_s
         last: list[dict] = []
         while True:
@@ -242,7 +249,8 @@ class ApprovalWorkbenchPage:
             for turn in range(3):
                 last = self.todo_rows()
                 hit = self.match_todo_row(last, request_code=request_code,
-                                          process_name=process_name, task_name=task_name)
+                                          process_name=process_name, task_name=task_name,
+                                          request_codes=request_codes)
                 if hit is not None:
                     index = int(hit["index"])
                     self.todo.locator(
@@ -258,7 +266,7 @@ class ApprovalWorkbenchPage:
                 names = [f"{r.get('processName')}/{r.get('taskName')}"
                          f"({r.get('requestCode') or '—'})" for r in last[:10]]
                 raise LookupError(
-                    f"待办列表未找到匹配行（申请编号={request_code!r} 流程={process_name!r} "
+                    f"待办列表未找到匹配行（单号={request_code or request_codes!r} 流程={process_name!r} "
                     f"任务={task_name!r}）；当前：{names}")
             self.page.wait_for_timeout(1500)
 
@@ -302,15 +310,17 @@ class ApprovalWorkbenchPage:
     def complete_ui(self, request_code: str = "", process_name: str = "", task_name: str = "",
                     comment: str = "", bid_evaluation_form: str = "",
                     handler_keyword: str = "", handler_user_id: str = "",
-                    assign_only: bool = False, handler_required: bool = True) -> str:
+                    assign_only: bool = False, handler_required: bool = True,
+                    request_codes: tuple[str, ...] = ()) -> str:
         """办理一条待办（纯 UI 定位）：按行内容找行 → 办理 → 通过 → 提交。
 
         assign_only：只指定人员、没有通过/驳回单选（BT13 末节点“采购办主任指定采购办干事”）；
-        handler_required：本节点是否必须选人，False 时“有选人框就选、没有就跳过”。
+        handler_required：本节点是否必须选人，False 时“有选人框就选、没有就跳过”；
+        request_codes：额外可接受的单号（如 BT13 行显示的 EP 执行项目号）。
         """
         try:
             index = self.find_todo_index(request_code=request_code, process_name=process_name,
-                                         task_name=task_name)
+                                         task_name=task_name, request_codes=request_codes)
             dialog = self.open_dialog(index)
             if not assign_only:
                 self._choose_pass(dialog)

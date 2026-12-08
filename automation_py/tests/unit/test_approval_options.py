@@ -59,3 +59,17 @@ def test_match_filters_by_request_code_and_process():
     assert hit is not None and hit["index"] == "1"
     assert match(rows, request_code="FW-YWB-CG20269999") is None
     assert match([], task_name="任意") is None
+
+
+def test_match_never_crosses_requests():
+    """续跑时绝不能把别人单据的同名待办当成自己的（线上踩过）。"""
+    rows = [_row(0, "承办部门主任审批", request_code="HW-YWB-CG20260092")]
+    assert match(rows, request_code="FW-YWB-CG20260139", task_name="承办部门主任审批") is None
+
+
+def test_match_accepts_execution_project_code_as_alt():
+    """BT13 待办行的编号可能退化为执行项目号 EP-…。"""
+    rows = [_row(0, "采购办主任审批", request_code="EP-20261211")]
+    hit = match(rows, request_code="FW-YWB-CG20260139",
+                request_codes=("EP-20261211",), task_name="采购办主任审批")
+    assert hit is not None and hit["index"] == "0"

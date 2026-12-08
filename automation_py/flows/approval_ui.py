@@ -21,9 +21,14 @@ def _workbench(session):
     return page
 
 
-def todo_node(request_code: str = "", process_name: str = "", task_name: str = "") -> dict:
-    """待办定位参数（页面字段）：申请编号精确 + 流程名称/任务名称包含。"""
-    return {"request_code": request_code, "process_name": process_name, "task_name": task_name}
+def todo_node(request_code: str = "", process_name: str = "", task_name: str = "",
+              request_codes: tuple[str, ...] = ()) -> dict:
+    """待办定位参数（页面字段）：单号匹配 + 流程名称/任务名称包含。
+
+    request_codes：额外可接受的单号，例如 BT13 待办行可能显示执行项目号（EP-…）。
+    """
+    return {"request_code": request_code, "process_name": process_name,
+            "task_name": task_name, "request_codes": request_codes}
 
 
 def wait_todo(session, node: dict, timeout_s: int = 60) -> dict:
@@ -32,7 +37,8 @@ def wait_todo(session, node: dict, timeout_s: int = 60) -> dict:
     page.find_todo_index(request_code=node.get("request_code", ""),
                          process_name=node.get("process_name", ""),
                          task_name=node.get("task_name", ""),
-                         timeout_s=timeout_s)
+                         timeout_s=timeout_s,
+                         request_codes=tuple(node.get("request_codes") or ()))
     return node
 
 
@@ -56,6 +62,7 @@ def approve_task(session, task: dict, comment: str, *, extra_form: dict | None =
         handler_user_id=handler_user_id,
         assign_only=assign_only,
         handler_required=handler_required,
+        request_codes=tuple(task.get("request_codes") or ()),
     )
     print(f"[审批] 工作台办理通过（UI）：{task.get('process_name', '')} "
           f"{task.get('task_name', '')} → {msg}")

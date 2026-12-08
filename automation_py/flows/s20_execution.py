@@ -58,6 +58,7 @@ def s20_execution(applicant_session, director_session, dept_leader_session,
     exec_page = ExecutionApplyPage(applicant_session)
     exec_page.search(ctx["project_name"])
     project_code = exec_page.code_of(ctx["project_name"])
+    ctx["execution_project_code"] = project_code
     print(f"[S20] 执行草稿：{project_code} {ctx['project_name']}")
 
     state = exec_page.submit(ctx["project_name"])
@@ -86,7 +87,7 @@ def s20_execution(applicant_session, director_session, dept_leader_session,
                 print(f"[S20] 旧流程无「{node['task']}」节点且申请单已到采购中，跳过")
                 done_nodes.append(node["key"])
                 continue
-            if _later_bt13_exists(nodes[pos + 1:]):
+            if _later_bt13_exists(nodes[pos + 1:], ctx):
                 print(f"[S20] BT13 {node['task']} 待办已消失且后续节点已出现，视为已办理，跳过")
                 done_nodes.append(node["key"])
                 continue
@@ -110,22 +111,21 @@ def s20_execution(applicant_session, director_session, dept_leader_session,
 
 
 def _wait_bt13(node: dict, ctx: dict) -> None:
-    """等该节点的待办行：先按申请单号，退化为按流程+任务名称。"""
+    """等该节点的待办行：先按申请单号，退化为执行项目号（BT13 行可能显示 EP-…）。"""
     try:
-        wait_todo(node["session"],
-                  todo_node(request_code=ctx["request_code"], process_name=BT13_PROCESS,
-                            task_name=node["task"]),
-                  timeout_s=40)
+        wait_todo(node["session"], _node_task(node, ctx), timeout_s=40)
     except LookupError:
-        # BT13 行的申请编号可能退化为执行项目编号，或本节点已办完 → 用流程+任务名称再判定
+        # 只换成执行项目号再试；不能“只按流程+任务名”找，否则会命中别人单据的同名待办
         wait_todo(node["session"],
-                  todo_node(request_code="", process_name=BT13_PROCESS, task_name=node["task"]),
-                  timeout_s=10)
+                  todo_node(process_name=BT13_PROCESS, task_name=node["task"],
+                            request_codes=(ctx.get("execution_project_code", ""),)),
+                  timeout_s=15)
 
 
 def _node_task(node: dict, ctx: dict) -> dict:
     return todo_node(request_code=ctx["request_code"], process_name=BT13_PROCESS,
-                     task_name=node["task"])
+                     task_name=node["task"],
+                     request_codes=(ctx.get("execution_project_code", ""),))
 
 
 def _complete_bt13(node: dict, handler_keyword: str, ctx: dict) -> None:
@@ -170,14 +170,15 @@ def _wait_execution_approved(applicant_session, ctx: dict, timeout_s: int = 180)
     raise AssertionError(f"采购申请已到采购中，但执行项目仍停在审批中（最后状态 {last!r}）")
 
 
-def _later_bt13_exists(later_nodes: list[dict]) -> bool:
+def _later_bt13_exists(later_nodes: list[dict], ctx: dict) -> bool:
     from pages.approval_workbench import ApprovalWorkbenchPage
 
     for node in later_nodes:
         try:
             page = ApprovalWorkbenchPage(node["session"])
-            page.find_todo_index(request_code="", process_name=BT13_PROCESS,
-                                 task_name=node["task"], timeout_s=8)
+            page.find_todo_index(request_code=ctx["request_code"], process_name=BT13_PROCESS,
+                                 task_name=node["task"], timeout_s=8,
+                                 request_codes=(ctx.get("execution_project_code", ""),))
             return True
         except Exception:  # noqa: BLE001 - 单个节点探测失败继续看下一个
             continue
