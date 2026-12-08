@@ -603,6 +603,12 @@
   - `pages/jjjc_purchase_audit.py`：`pass_director` 先填 `#directorOpinionInput`，点通过后同时兼容旧 prompt
     与新 msg；遇到“请先完成签名”时尝试复用本人常用签名（无常用签名则明确报错）；
   - 单测：新增 `tests/unit/test_bt13_nodes.py`；`test_approval_options.py` 补 `match_todo_row`（精确优先/包含兜底/过滤）。
-- 验证：`pytest -q tests/unit` **49 passed**；本地全量**未跑通**（12-08 本地栈未启动，
-  `127.0.0.1` 连接被拒，smoke 全 ERROR，与本次改动无关）；线上待 `--from S20` 续跑验证。
+- 验证：`pytest -q tests/unit` **51 passed**（含新增的 6 节点表、跨单拒绝、执行项目号兜底用例）；
+  本地全量未跑通（12-08 本地栈未启动，`127.0.0.1` 连接被拒，smoke 全 ERROR，与本次改动无关）；
+  线上 `--from S20` 续跑 `FW-YWB-CG20260139` **success**：BT13 六节点全部通过（含新末节点
+  「采购办主任指定采购办干事」→ 采购办经办人 cy-cgb-jbr），申请单 `status=9 采购中`；
+  只读复核 PASS（purchaseMethod=1、子包 3、预算计划 3、approvalStatus=3、执行项目 EP-20261211 A6）。
+- 续跑中另修一处旧缺陷：`_wait_bt13` 的兜底只按“流程+任务名”搜索，会命中**别人单据**的同名待办
+  （实测命中 `HW-YWB-CG20260092` 的「承办部门主任审批」）。现改为单号/执行项目号双码匹配，
+  给了单号就不退化成只按任务名（`find_todo_index(request_codes=…)`）。
 
