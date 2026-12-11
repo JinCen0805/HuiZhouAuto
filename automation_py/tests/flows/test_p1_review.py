@@ -31,7 +31,7 @@ def test_supplier_reply_and_review(flow_sessions, config, run_id):
     s04_supervisor(supervisor, ctx)
     s05_package(applicant, ctx)
     s06_survey_info(applicant, ctx)
-    s07_notice(applicant, ctx)
+    s07_notice(applicant, ctx, director_session=director)
 
     # S08 供应商响应（3 家）
     s08_supplier_reply(suppliers, ctx)

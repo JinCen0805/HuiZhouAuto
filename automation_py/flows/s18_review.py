@@ -11,6 +11,10 @@ from flows import ui_state
 def s18_review(applicant_session, director_session, finance_session, audit_session,
                procurement_session, jjjc_session, ctx: dict) -> dict:
     status_text = ui_state.request_status(applicant_session, ctx["project_name"])
+    if status_text == ui_state.REQ_WAIT_METHOD:
+        # 2026-12-10 起承办干事可「跳过需求审查」，跳过成功后直接进入待分配采购方式
+        print(f"[S18] 状态={status_text}（需求审查已跳过/已完成），跳过三方审查")
+        return ctx
     assert_true(status_text in (ui_state.REQ_WAIT_REVIEW, ui_state.REQ_REVIEWING),
                 f"S18 前置状态应为 待审查与方式分配/采购需求审查中，实际 {status_text!r}")
 

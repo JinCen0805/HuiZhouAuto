@@ -24,6 +24,7 @@ REQ_WAIT_REVIEW = "待审查与方式分配"
 # 调研项目状态文案（surveyProject/list.js stateText）
 SV_SURVEYING = "调研中"
 SV_WAIT_NOTICE = "待发布调研公告"
+SV_WAIT_NOTICE_AUDIT = "待主任审核内容"
 SV_WAIT_INFO = "待完善论证信息"
 SV_WAIT_ARGUMENT = "待论证"
 SV_ARGUING = "论证中"

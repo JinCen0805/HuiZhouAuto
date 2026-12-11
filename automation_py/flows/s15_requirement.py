@@ -19,12 +19,11 @@ def s15_requirement(session, director_session, ctx: dict) -> dict:
         print(f"[S15] 当前状态 {status_text}，编制阶段无需处理，跳过")
         return ctx
 
-    government = str(ctx.get("government_procurement", "否")) in ("是", "1", "true", "True")
     if status_text == ui_state.REQ_WAIT_REQUIREMENT:
         from pages.procurement_requirement import ProcurementRequirementPage
 
-        state = ProcurementRequirementPage(session).edit_and_submit(
-            ctx["request_code"], government)
+        # 政府采购与否按编制页实际文件行判断（ctx 里的采购类别不一定可靠）
+        state = ProcurementRequirementPage(session).edit_and_submit(ctx["request_code"])
         print(f"[S15] 已在编制页保存并推送主任审批（UI），列表状态：{state}")
         ui_state.wait_request_status(
             session, ctx["project_name"], (ui_state.REQ_REQUIREMENT_APPROVING,),

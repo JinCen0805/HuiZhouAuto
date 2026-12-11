@@ -1,7 +1,9 @@
 # 进度
 
 > 代码/能力/环境发生变化时更新本文件，用于跨会话交接；单次验证不逐条记录。
-> **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。**
+> **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。
+> 2026-12-11 被控系统同步后：S01~S11 已在新代码上本地跑通，S13 起被被控系统两处新缺陷挡住
+> （见文末「2026-12-11」一节），六方式全链暂无法端到端回归。**
 
 ## 总览
 
@@ -706,3 +708,50 @@
   实测（只读页面）：第 2 页 `GP2026-086~089` 标为 `eligible=False`、第 3 页 `7b4be212`（PENDING）同样不选；
   单测补 2 例（优先 eligible、被拒后换下一条）。
 
+
+## 2026-12-11 被控系统同步后的本地验证（v2 分支）
+
+- 同步范围：12-11 12:04～12:06 fast-forward（相对 12-07 同步点）：openresty 106 提交、
+  hospital-procurement 48、discipline-supervision 24、procurement-execution 18、
+  GovernmentProcurement 11、db 21（部署补丁包，非 Liquibase）、ebidding-business-approval 15、
+  professor 3 等；本地栈 12:58～13:15 已在新代码上重启。
+- 环境自检：PASS 44 / WARN 0 / FAIL 0；`pytest -q tests/unit` 58 passed；本地库 Liquibase 到
+  `20261209-001`，纪检审计新增列/操作记录表、需求审查 skip 4 列、调研公告/线下名单表均已在位（无需补迁移）。
+- 代码适配（本次改动，未提交前的工作区）：
+  - **S06/S07**：调研「设置时间」从编辑弹窗移出（新增 `setTime.html`），S06 不再填起止时间；
+    S07 改为「编辑公告 → 保存并提交主任审核 → 主任审核调研公告 → 设置时间发布」，
+    新增 `submit_notice_for_audit` / `approve_notice_audit` / `set_time_and_publish`，
+    调研项目新增状态「待主任审核内容」；征集截止时间改由 S07 写入 `ctx["survey_end_time"]`。
+  - **S10**：送主任审批不再弹选人框（`submit_to_director` 改为直接确认）；按项目状态驱动、
+    可续跑；主任评审按钮缺失时报出 `canDirectorReview=false` 与页面提示。
+  - **S11/S13**：线下论证改版（不再抽取专家、不再指定组长、`result.html` 已删除）——
+    S11 改为线下论证规划（只填论证起止+地点）；S13 改为 `offline.html` 手填名单
+    （行内标记组长）+ 上传论证报告 + 提交并完成论证。
+  - **审批扫码签名必填**（BT6/BT8/BT13/BT14/BT25）：`approval_workbench.complete_ui/complete`
+    增加 `ensure_signature`（优先复用常用签名；无常用签名时解码二维码→扫码页手写并勾选保存）；
+    新增 `core/qr.py`（cv2 解码）；`requirements.txt` 增加 opencv-python/numpy。
+  - **S15**：政采三文件（需求书+实施计划+项目市场调查表）按编制页实际文件行判断；
+    单文件保存判据改为「该行下载按钮可用」；**S18** 支持「跳过需求审查」（状态=待分配采购方式直接跳过）；
+    HP 推送审计兼容「沿用原审计员、不弹选择框」分支。
+  - **通用加固**：模块 iframe 隐藏/文档 body 被压成 0 宽时用唯一 nodeId 重新激活
+    （`core/browser.open_module` + `content_ready`）；`find_row_by_text` 增加 DOM 兜底定位、
+    `click_row_event` 在零尺寸布局下改用原生 click；调研论证列表搜索加目标行校验与重试。
+- 本地实测（方式 2，单 `HW-YWB-CG20260230`，报告 `reports/UI自动化-20261211-M2-R0*`）：
+  S01/S04/S05/S06/S07/S08/S10/S11 全绿（S07 23.7s、S10 15.8s、S11 5.3s）。
+- **被控系统缺陷 1（阻塞 S10）**：12-10 提交 `554e7b64`「送主任审批去点名」删除了
+  `hp_survey_round.director_user_id` 的写入，但结果列表过滤（`HpSurveyProjectMapper.selectResultPage`）、
+  `canDirectorReview` 判定仍依赖它 → 全新调研单的主任在「调研结果管理」看不到本单、详情页没有
+  【一键通过/提交评审结论】。实测该 round `director_user_id=NULL`（12-08 老 round 均有值）。
+  本地临时补写该字段后 S10 通过（仅本地验证用，未写进代码）。
+- **被控系统缺陷 2（阻塞 S13）**：`offline.html`「提交并完成论证」→ `saveOfflineResult(submit=true)`
+  返回 500「系统异常，请联系技术人员」，事务回滚（`report_status` 仍为草稿、无审计记录）。
+  请求体正常（名单 3 人含组长、报告已上传）；该路径 12-09 提交 `5f0883f3` 重写了
+  「论证完成→过程材料打包→建审计」（`promoteRequestAfterArgumentDone`→`createAudit`→`ensureAttached`），
+  12-08 的历史单同路径均有 `workflow_mode=3` 审计记录，说明此前可用，属本次同步引入/本地环境不兼容。
+- 结论：**六种采购方式当前无法端到端跑通**，卡在上述两处被控系统缺陷，与自动化选择器无关；
+  S01~S13 的适配已就绪，待被控系统修复后可继续 S15~S20 与六方式回归。
+- 待跟进：
+  - 厂商修复后重跑方式 2 全链，再跑六方式（1/2/3/4/7议价/7比价）。
+  - S16 纪检三段式（主审选复核审计员+签名、复核、主任意见）本地未验证（依赖 S13 通过）。
+  - 4 个全链 flow 用例（`test_p1_review`/`test_p2_requirement_audit`/`test_p3_procurement`/
+    `test_p1_argument`）在当前新代码上会卡 S10（厂商缺陷），修复后应回绿。

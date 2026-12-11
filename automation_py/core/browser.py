@@ -81,10 +81,30 @@ def open_hp(page, base_url: str, timeout_ms: int = 30000):
 def _frame_visible(frame) -> bool:
     """iframe 元素当前是否可见（模块切走时 changeView 会把旧 iframe 隐藏而不是销毁）。"""
     try:
+        if frame.is_detached():
+            return False
         return bool(frame.frame_element().evaluate(
             "el => !!(el.offsetParent || el.getClientRects().length)"))
     except Exception:  # noqa: BLE001 - detached/未挂载按不可见处理
         return False
+
+
+def content_ready(frame, timeout_ms: int = 5000) -> bool:
+    """模块文档是否真的有布局（DOM body 宽度 > 0）。
+
+    外壳在标签切换/弹窗收尾时偶尔把模块文档的 body 压成 0 宽（innerWidth 正常、
+    DOM 与行文本都在，但 Playwright 的 `:visible`/fill 全部失效），此时需要重新激活模块。
+    """
+    deadline = time.time() + timeout_ms / 1000
+    while time.time() < deadline:
+        try:
+            if not frame.is_detached() and frame.evaluate(
+                    "() => !!document.body && document.body.getBoundingClientRect().width > 0"):
+                return True
+        except Exception:  # noqa: BLE001 - 文档切换中，重试
+            pass
+        time.sleep(0.2)
+    return False
 
 
 def get_frame(page, url_pattern: str, timeout_ms: int = PAGE_READY_TIMEOUT_MS):
@@ -98,7 +118,8 @@ def get_frame(page, url_pattern: str, timeout_ms: int = PAGE_READY_TIMEOUT_MS):
     last_error: Exception | None = None
     fallback = None
     while time.time() < deadline:
-        candidates = [f for f in page.frames if pattern in f.url]
+        candidates = [f for f in page.frames
+                      if pattern in f.url and not f.is_detached()]
         for frame in candidates:
             if _frame_visible(frame):
                 try:
@@ -119,6 +140,9 @@ def open_module(page, url: str, title: str = "", node_id: str = "", timeout_ms: 
     """通过顶层 changeView(title, url, nodeId) 打开业务模块，返回 iframe（Frame）。
 
     比菜单点击稳定：不依赖菜单展开状态；nodeId 可传任意唯一串（仅用于 tab 标识）。
+    同一个 nodeId 重复 changeView 时，外壳可能复用已有标签却不激活它（iframe 保持
+    display:none），此时按 URL 取到的 frame 是隐藏的：Playwright 的 `:visible` 判定会失效
+    （行定位找不到但 DOM 里明明有）。这里检测到隐藏后改用唯一 nodeId 再开一个可见标签。
     """
     node_id = node_id or ("smoke-" + re.sub(r"\W+", "-", url))
     page.evaluate(
@@ -128,7 +152,19 @@ def open_module(page, url: str, title: str = "", node_id: str = "", timeout_ms: 
         }""",
         [url, title or url, node_id],
     )
-    return get_frame(page, url, timeout_ms)
+    frame = get_frame(page, url, timeout_ms)
+    if not _frame_visible(frame) or not content_ready(frame):
+        # 同一 nodeId 复用旧标签未激活 / 模块文档被压成 0 宽时，换唯一 nodeId 新开一个可见标签
+        unique = f"{node_id}-{int(time.time() * 1000)}"
+        page.evaluate(
+            """([u, t, id]) => {
+                if (typeof changeView !== 'function') throw new Error('changeView 不存在');
+                changeView(t, u, id);
+            }""",
+            [url, title or url, unique],
+        )
+        frame = get_frame(page, url, timeout_ms)
+    return frame
 
 
 def confirm_dialog(page, frame=None, button_text: str = "确定", timeout_ms: int = 15000) -> str:

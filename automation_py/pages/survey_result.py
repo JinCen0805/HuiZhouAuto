@@ -75,46 +75,37 @@ class SurveyResultPage:
             detail_frame.wait_for_timeout(1000)
         return passed
 
-    def submit_to_director(self, director_keyword: str | None = None) -> None:
-        # 主任账号不写死：默认取账号配置里的 director（换环境/换账号只改配置）
-        if not director_keyword:
-            from core.env_profile import accounts
+    def submit_to_director(self) -> None:
+        """干事提交主任审批：detail 内【提交主任审批】→ 确认框（不再点名选人）。
 
-            director_keyword = accounts()["director"][0]
+        2026-12-10 起送审不再指定主任（该归口全部候选主任均可审），前端删除了
+        `#pickSurveyDirectorSelect` 选人弹窗，改为统一确认文案后直接提交。
+        """
         # 提交按钮在 detail iframe 内；顶部页面可能残留同 id 的隐藏按钮，不能取顶部。
         detail = browser_helpers.get_frame(self.page, DETAIL_URL_PATTERN)
         button = detail.locator("#btnSubmitDirector").last
         button.wait_for(state="visible", timeout=20000)
         button.click()
 
-        # 主任选择弹窗在 top
-        select = self.page.locator("#pickSurveyDirectorSelect")
-        select.wait_for(state="visible", timeout=10000)
-        options = select.locator("option")
-        chosen = None
-        option_texts = []
-        for i in range(options.count()):
-            text = options.nth(i).inner_text()
-            value = options.nth(i).get_attribute("value")
-            option_texts.append(text)
-            if value and director_keyword and director_keyword in text:
-                chosen = value
-                break
-        if chosen is None:
-            raise LookupError(
-                f"未找到指定主任（关键字 {director_keyword!r}）；候选={option_texts}"
-            )
-        select.select_option(value=chosen)
-        # 弹窗“确定”
-        self.page.locator(".layui-layer-page .layui-layer-btn0").last.click()
-        browser_helpers.confirm_dialog(self.page, None)
+        # 确认弹窗在 top（文案：确认提交主任审批？提交后本轮审核结论不可再改。）
+        browser_helpers.confirm_dialog(self.page, detail)
         self.page.wait_for_timeout(2000)
         detail.wait_for_timeout(1500)
 
     # ── 主任：一键通过 → 提交评审结论 ────────────────────────
     def director_pass_all(self, detail_frame) -> None:
         pass_all = detail_frame.locator("#btnDirectorPassAll")
-        pass_all.wait_for(state="visible", timeout=15000)
+        try:
+            pass_all.wait_for(state="visible", timeout=15000)
+        except Exception:  # noqa: BLE001 - 按钮不可见时给出可读原因，别只抛定位器超时
+            hint = ""
+            node = detail_frame.locator("#directorHint")
+            if node.count() > 0:
+                hint = (node.inner_text() or "").strip()
+            raise AssertionError(
+                "主任评审按钮不可用：【一键通过】未出现，后端 canDirectorReview=false"
+                f"（专员需 hp_survey_round.director_user_id=当前主任）；页面提示：{hint or '（空）'}"
+            ) from None
         if pass_all.is_visible():
             pass_all.click()
             browser_helpers.confirm_dialog(self.page, detail_frame)
@@ -122,7 +113,12 @@ class SurveyResultPage:
 
     def director_finish(self, detail_frame) -> None:
         finish = detail_frame.locator("#btnDirectorFinish")
-        finish.wait_for(state="visible", timeout=15000)
+        try:
+            finish.wait_for(state="visible", timeout=15000)
+        except Exception:  # noqa: BLE001 - 按钮不可见时给出可读原因
+            raise AssertionError(
+                "主任评审按钮不可用：【提交评审结论】未出现（canDirectorReview=false）"
+            ) from None
         # 等待按钮可用
         for _ in range(30):
             if finish.is_enabled():

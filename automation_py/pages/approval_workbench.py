@@ -171,13 +171,150 @@ class ApprovalWorkbenchPage:
         self._wait_dialog_closed()
         return msg
 
+    # ── 扫码签名（2026-12-10 起 BT6/BT8/BT13/BT14/BT25 必填）──────
+    @staticmethod
+    def _signature_ready(dialog) -> bool:
+        tip = dialog.locator("#approvalSignTip")
+        if tip.count() == 0:
+            return True
+        text = (tip.inner_text() or "").strip()
+        return "已选用常用签名" in text or "签名已上传" in text
+
+    @staticmethod
+    def _try_reuse_signature(dialog) -> bool:
+        """账户已保存常用签名时的弹层按钮是「复用签名 / 重新扫码 / 取消」，点复用即可。
+
+        弹层由 approvalScanSign.js 用该 iframe 自己的 layer.open 打开，先查弹窗 iframe，
+        再冒泡查顶层页面（防御两种宿主实现）。
+        """
+        for holder in (dialog, dialog.page):
+            try:
+                reuse = holder.locator(".layui-layer-btn a").filter(has_text="复用签名")
+                if reuse.count() > 0 and reuse.first.is_visible():
+                    js_click(reuse.first)
+                    return True
+            except Exception:  # noqa: BLE001 - 弹层已关闭等，交给轮询
+                continue
+        return False
+
+    def _sign_by_scan_page(self, scan_url: str, dialog) -> None:
+        """在新标签页打开扫码签名页，用鼠标手写一笔后确认（等价于手机扫码）。"""
+        scan = self.page.context.new_page()
+        try:
+            scan.goto(scan_url, wait_until="domcontentloaded", timeout=30000)
+            canvas = scan.locator("#canvas")
+            canvas.wait_for(state="visible", timeout=20000)
+            scan.locator("#signPanel").wait_for(state="visible", timeout=20000)
+            box = canvas.bounding_box()
+            if not box:
+                raise AssertionError("扫码签名页的 canvas 没有尺寸")
+            x = box["x"] + box["width"] * 0.25
+            y = box["y"] + box["height"] * 0.5
+            scan.mouse.move(x, y)
+            scan.mouse.down()
+            for step in range(1, 14):
+                scan.mouse.move(x + step * 9, y + (14 if step % 2 else -14))
+            scan.mouse.up()
+            # 首次签名顺便存成常用签名，后续审批直接走“复用签名”快路径
+            save_box = scan.locator("#saveSignature")
+            if save_box.count() > 0 and save_box.is_visible():
+                save_box.check(force=True)
+            scan.locator("#ok").click()
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                text = scan.locator("#status").inner_text() or ""
+                if any(word in text for word in ("签名成功", "已保存为您的常用签名")):
+                    return
+                scan.wait_for_timeout(300)
+            raise AssertionError(
+                f"扫码签名页提交未成功：{(scan.locator('#status').inner_text() or '')[:120]}")
+        finally:
+            try:
+                scan.close()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响主流程
+                pass
+
+    def ensure_signature(self, dialog, timeout_s: int = 90) -> bool:
+        """确保办理弹窗已带签名；返回是否执行了签名动作。
+
+        非签名流程（弹窗没有 `#approvalSignRow`）直接返回 False。有常用签名 → 复用；
+        没有 → 读二维码图片解码出扫码页 URL，开新标签页手写签名，PC 端 3s 轮询自动回填。
+        二维码 120s 过期会自动刷新，扫码页失败时重新取一次二维码再试（最多 2 轮）。
+        """
+        if dialog.locator("#approvalSignRow").count() == 0:
+            return False
+        # 弹窗打开时 mount 会异步查一次签名状态（重试场景任务可能已签过），先等它落定
+        settle = time.time() + 6
+        while time.time() < settle and not self._signature_ready(dialog):
+            dialog.wait_for_timeout(300)
+        if self._signature_ready(dialog):
+            return False
+
+        js_click(dialog.locator("#approvalScanSignBtn"))
+        deadline = time.time() + timeout_s
+        attempts = 0
+        while time.time() < deadline:
+            if self._signature_ready(dialog):
+                print("[审批] 签名已生效")
+                return True
+            if self._try_reuse_signature(dialog):
+                dialog.wait_for_timeout(800)
+                continue
+            qr = dialog.locator("#approvalSignQrImage")
+            if qr.count() > 0 and attempts < 2:
+                data_url = qr.get_attribute("src") or ""
+                if data_url.startswith("data:image"):
+                    from core.qr import decode_qr_data_url
+
+                    scan_url = decode_qr_data_url(data_url)
+                    print(f"[审批] 解码签名二维码 → {scan_url[:90]}…")
+                    attempts += 1
+                    try:
+                        self._sign_by_scan_page(scan_url, dialog)
+                    except Exception as exc:  # noqa: BLE001 - 换新二维码再试
+                        print(f"[审批] 扫码页签名失败（第 {attempts} 次）：{str(exc)[:150]}")
+                        self._close_qr_layer(dialog)
+                        dialog.wait_for_timeout(500)
+                        js_click(dialog.locator("#approvalScanSignBtn"))
+                        continue
+                    # 扫码页已确认，等 PC 端轮询回填（最多 25s）
+                    wait_signed = time.time() + 25
+                    while time.time() < wait_signed:
+                        if self._signature_ready(dialog):
+                            print("[审批] 签名已生效（扫码页手写）")
+                            return True
+                        dialog.wait_for_timeout(500)
+                    self._close_qr_layer(dialog)
+                    dialog.wait_for_timeout(500)
+                    js_click(dialog.locator("#approvalScanSignBtn"))
+            dialog.wait_for_timeout(500)
+        tip = ""
+        node = dialog.locator("#approvalSignTip")
+        if node.count() > 0:
+            tip = (node.inner_text() or "").strip()
+        raise AssertionError(f"审批签名未生效（弹窗仍提示签名必填）：{tip or '无提示'}")
+
+    @staticmethod
+    def _close_qr_layer(dialog) -> None:
+        """关掉「手机扫码签名」弹层，便于重新生成二维码。"""
+        for holder in (dialog, dialog.page):
+            try:
+                close = holder.locator(".layui-layer-page .layui-layer-setwin a, "
+                                       ".layui-layer .layui-layer-close")
+                if close.count() > 0 and close.first.is_visible():
+                    js_click(close.first)
+                    return
+            except Exception:  # noqa: BLE001 - 弹层已关等情况
+                continue
+
     def complete(self, task_id: str, comment: str, bid_evaluation_form: str = "",
                  handler_user_id: str = "") -> str:
-        """办理一条待办（按 taskId）：定位行 → 办理 → 通过（按需选评标方式/经办人）→ 提交。"""
+        """办理一条待办（按 taskId）：定位行 → 办理 → 通过（按需选评标方式/经办人）→ 签名 → 提交。"""
         index = self.row_index_of(task_id)
         dialog = self.open_dialog(index)
         self.fill_dialog(dialog, comment, bid_evaluation_form=bid_evaluation_form,
                          handler_user_id=handler_user_id)
+        self.ensure_signature(dialog)
         msg = self.submit_dialog(dialog)
         browser_helpers.close_all_layers(self.page)
         return msg
@@ -332,6 +469,7 @@ class ApprovalWorkbenchPage:
                 self._select_layui_option(dialog, "#bidEvaluationFormSelect", bid_evaluation_form)
             self._fill_handler(dialog, handler_keyword=handler_keyword,
                                handler_user_id=handler_user_id, required=handler_required)
+            self.ensure_signature(dialog)
             return self.submit_dialog(dialog)
         finally:
             # 失败也必须收弹层：遗留的 layui-layer-shade 会挡住下一次 #searchBtn 点击

@@ -5,6 +5,7 @@ import json
 
 from core.env_profile import (
     FLOW_ROLES,
+    OPTIONAL_FLOW_ROLES,
     accounts,
     accounts_file,
     extra_accounts,
@@ -29,7 +30,9 @@ def _write_accounts(tmp_path, monkeypatch, payload) -> None:
 
 def test_builtin_accounts_cover_all_flow_roles():
     data = accounts()
-    assert tuple(data) == FLOW_ROLES  # 16 个流程角色，顺序稳定
+    # 16 个流程角色顺序稳定；账号文件里配置的可选角色（如 auditorReviewer）追加在后
+    assert tuple(data)[:len(FLOW_ROLES)] == FLOW_ROLES
+    assert set(data) - set(FLOW_ROLES) <= set(OPTIONAL_FLOW_ROLES)
     assert data["applicant"][0]
     assert all(len(spec) == 3 for spec in data.values())
 

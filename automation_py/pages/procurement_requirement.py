@@ -102,8 +102,12 @@ class ProcurementRequirementPage:
             raise AssertionError(f"OnlyOffice 编辑器未加载：{err or '跨域 frame 未出现'}")
         self.page.wait_for_timeout(2500)
 
-    def _save_and_continue(self, editor) -> None:
-        """OnlyOffice 弹窗「保存并继续」；失败只弹提示不关窗，可重试。"""
+    def _save_and_continue(self, editor, doc_type: str = "") -> None:
+        """OnlyOffice 弹窗「保存并继续」；失败只弹提示不关窗，可重试。
+
+        单个文件保存成功的判据是该文件行「下载」按钮由 disabled 变为可用（ready），
+        不能用 `#workbenchTip` 的「必需文件均已保存」——政采要三份都保存后才变。
+        """
         deadline = time.time() + 90
         while time.time() < deadline:
             self.page.locator(f"{OO_DLG} .layui-layer-btn0").click()
@@ -114,7 +118,17 @@ class ProcurementRequirementPage:
                 self.page.wait_for_timeout(3000)
         else:
             raise AssertionError("OnlyOffice 保存并继续多次失败（详见页面提示）")
-        editor.locator("#workbenchTip", has_text="必需文件均已保存").wait_for(timeout=30000)
+        if doc_type:
+            download = editor.locator(
+                f'.document-file-download[data-document-type="{doc_type}"]')
+            download.wait_for(state="visible", timeout=30000)
+            ready_deadline = time.time() + 30
+            while time.time() < ready_deadline and download.is_disabled():
+                self.page.wait_for_timeout(300)
+            if download.is_disabled():
+                raise AssertionError(
+                    f"文件未确认保存：{doc_type}（下载按钮仍禁用，状态="
+                    f"{(editor.locator('#workbenchTip').inner_text() or '')[:120]}）")
 
     def _submit_and_close(self, editor) -> None:
         editor.locator("#submitDocumentBtn").wait_for(state="visible", timeout=READY_TIMEOUT_MS)
@@ -158,13 +172,22 @@ class ProcurementRequirementPage:
         self.search(request_code)
         return self.status_of(request_code)
 
-    def edit_and_submit(self, request_code: str, government: bool) -> str:
-        """编制（政采含实施计划）并推送主任审批；返回列表状态文案。"""
+    def edit_and_submit(self, request_code: str, government: bool | None = None) -> str:
+        """编制并推送主任审批；返回列表状态文案。
+
+        2026-12-10 起政采要求三份文件（需求书 + 实施计划 + 项目市场调查表），
+        院内（自主）采购仍只有需求书一份。`government` 传 None 时按编制页实际文件行判断
+        （`ctx` 里的采购类别在单入口脚本里没写入，不能作为唯一依据）。
+        """
         editor = self.open_editor(request_code)
-        doc_types = ["REQUIREMENT"] + (["PLAN"] if government else [])
+        if government is None:
+            government = editor.locator(
+                '.document-template-edit[data-document-type="PLAN"]').count() > 0
+            print(f"[S15] 编制页文件行判定：{'政府采购（三份）' if government else '院内采购（一份）'}")
+        doc_types = ["REQUIREMENT", "PLAN", "MARKET_SURVEY"] if government else ["REQUIREMENT"]
         for doc_type in doc_types:
             self._open_onlyoffice(editor, doc_type)
-            self._save_and_continue(editor)
+            self._save_and_continue(editor, doc_type)
             print(f"[S15] 需求文件已保存（OnlyOffice）：{doc_type}")
         self._submit_and_close(editor)
         self.search(request_code)

@@ -1,116 +1,56 @@
-"""S11 专家抽取（纯 UI）：规划抽取 → 勾选专家 → 手工拨号登记 → 列表“抽取状态=已抽名单”。
+"""S11 线下论证规划（纯 UI）：规划页只落论证方式/起止时间/地点。
 
-- 全程页面操作：条件从规划页候选中选（不调接口），勾选/登记在 pick.html / manualDial.html；
-- 通知方式固定手工拨号：不走语音外呼、不需要 mock 电话回调；
-- 本地栈默认隔离了 HP→professor 的抽取建项 MQ 通道，仍用本地 MQ 桥接脚本（基础设施，非业务接口）。
+2026-12-09 市场调研一期改造后，线下论证不抽取专家：
+- 保存规划后列表出现「修改线下规划」「完善线下论证」，不再有勾选专家/拨号登记；
+- 名单与论证报告在 S13 的「完善线下论证」里录入（``offline.html``）。
+
+幂等判据（列表按钮）：
+- 已提交/已完成：只有「查看线下论证信息」，没有「完善线下论证」→ 跳过；
+- 已规划未开始：有「修改线下规划」或「完善线下论证」→ 跳过规划；
+- 未规划：有「规划抽取」（新行，事件同为 extract）。
 """
 from __future__ import annotations
 
-from core import browser as browser_helpers
-from flows.common import wait_until
-
-EXPERT_COUNT = 3
 GATHER_PLACE = "自动化测试会议室"
-# 论证开始时间的提前量：留足重试余量（论证一开始，列表就不再给抽取/勾选/拨号入口）
+# 论证开始时间提前量：S13 要等论证开始后才能上传结果，留 5 分钟便于失败重试
 GATHER_LEAD_MINUTES = 5
-PICK_URL = "surveyArgument/pick.html"
 
 
 def s11_extract(session, ctx: dict) -> dict:
-    """规划抽取（线下/手动/手工拨号）→ 勾选 3 名专家 → 拨号登记 → 抽取状态=已抽名单。"""
+    """线下论证规划：填论证起止时间与地点，保存后由 S13 录名单/传报告。"""
     from pages.survey_argument import SurveyArgumentPage
     from pages.survey_extract import SurveyExtractPage
 
-    is_local = bool(getattr(getattr(session, "cfg", None), "is_local", False))
+    name = ctx["project_name"]
     list_page = SurveyArgumentPage(session)
-    list_page.search(ctx["project_name"])
+    list_page.search(name)
+    state = list_page.state_of(name)
+    extract_status = list_page.extract_status_of(name)
 
-    status = list_page.extract_status_of(ctx["project_name"])
-    if "已抽名单" in status:
-        print("[S11] 专家已抽取完成（列表抽取状态=已抽名单），跳过")
+    submitted = (list_page.has_action(name, "查看线下论证信息")
+                 and not list_page.has_action(name, "完善线下论证"))
+    if state == "论证完成" or submitted:
+        print(f"[S11] 线下论证已提交/完成（项目状态={state or '空'}），跳过规划")
         return ctx
 
-    planned = any(list_page.has_action(ctx["project_name"], text)
-                  for text in ("勾选专家", "继续勾选", "拨号登记"))
-    confirmed, total = list_page.progress_of(ctx["project_name"])
-    page = SurveyExtractPage(list_page, session)
-
-    # ── 1. 规划抽取（未规划时）──
+    planned = any(list_page.has_action(name, text)
+                  for text in ("修改线下规划", "完善线下论证"))
     if planned:
-        print(f"[S11] 已有抽取规划（抽取状态={status}，已确认 {confirmed}/{total}），跳过规划")
-    else:
-        if not list_page.has_action(ctx["project_name"], "规划抽取"):
-            # 列表既没有规划入口、也不是"已规划"，通常是论证开始时间已过（前端不再渲染抽取按钮）
-            raise AssertionError(
-                "调研论证列表没有「规划抽取」入口，无法新建抽取规划"
-                f"（抽取状态={status or '空'}）。原因通常是论证开始时间已过："
-                "请在列表点「延期」把论证开始时间推到当前之后，或换一条新申请单。")
-        frame = page.open_extract(ctx["project_name"])
-        chosen = page.choose_condition(frame, min_count=EXPERT_COUNT)
-        start, _ = page.fill_plan(
-            frame, dial_mode="MANUAL", gather_place=GATHER_PLACE,
-            expert_count=EXPERT_COUNT, condition_key=chosen["code"],
-            condition_name=chosen["name"], gather_minutes=GATHER_LEAD_MINUTES)
-        ctx["gather_time"] = start
-        ctx["argument_condition"] = chosen
-        result = page.save_plan(frame)
-        print(f"[S11] 规划已保存（UI）：线下论证 / 手动抽选 / 手工拨号 / 条件 {chosen['name']}（{result}）")
+        print(f"[S11] 已有线下论证规划（项目状态={state}，抽取状态={extract_status}），跳过规划")
+        return ctx
 
-    # 本地环境：HP 定时任务被本地栈关闭，outbox relay 不执行，需要本地 MQ 桥接
-    if is_local:
-        try:
-            from scripts.local_draw_bridge import publish_pending
+    if not list_page.has_action(name, "规划抽取"):
+        raise AssertionError(
+            "调研论证列表没有「规划抽取」入口，无法新建线下论证规划"
+            f"（项目状态={state or '空'}，抽取状态={extract_status or '空'}）。"
+            "通常是论证开始时间已过或规划已存在：请用「修改线下规划」/「完善线下论证」推进，"
+            "或换一条新申请单。")
 
-            bridged = publish_pending()
-            if bridged:
-                print(f"[S11] 本地 MQ 桥接：已投递 {bridged} 条建项消息")
-        except Exception as exc:  # noqa: BLE001 - 本地 docker 不可用时跳过
-            print(f"[S11] 本地 MQ 桥接跳过：{exc}")
-
-    # ── 2. 勾选专家（缺口 = 3 - 已确认人数）──
-    name = ctx["project_name"]
-    need = max(0, EXPERT_COUNT - confirmed)
-    expert_uuids: list[str] = []
-    if need > 0:
-        dial_ready = list_page.has_action(name, "拨号登记")
-        if dial_ready:
-            print("[S11] 列表已显示“拨号登记”（已勾选待登记），跳过勾选")
-        else:
-            if not any(PICK_URL in (f.url or "") for f in session.page.frames):
-                page.open_pick(name)
-            pick_frame = browser_helpers.get_frame(session.page, PICK_URL)
-            try:
-                expert_uuids = page.pick_experts(pick_frame, need)
-                session.page.wait_for_timeout(1000)  # 等列表按弹窗 end 回调刷新
-                print(f"[S11] 已勾选专家（UI 勾选页）：{expert_uuids}")
-            except AssertionError as exc:
-                # 重试场景：名单已勾选但未登记，候选被锁定 → 关掉勾选页改走拨号登记
-                browser_helpers.close_all_layers(session.page)
-                list_page.search(name)
-                if not list_page.has_action(name, "拨号登记"):
-                    raise
-                print(f"[S11] 勾选页无可勾候选（{str(exc)[:80]}），改走拨号登记")
-    else:
-        print("[S11] 已确认人数已满，跳过勾选")
-
-    # ── 3. 手工拨号登记 ──
-    try:
-        dial_frame = page.dial_frame_or_open(name)
-    except Exception as exc:  # noqa: BLE001 - 名单可能已被后台确认，只需等列表状态
-        print(f"[S11] 未能打开拨号登记页（{str(exc)[:80]}），改等列表抽取状态")
-    else:
-        registered = page.register_all_agree(dial_frame, timeout_ms=120000)
-        page.close_dial(dial_frame)
-        print(f"[S11] 已在拨号登记页登记 {registered} 位专家为参与")
-    browser_helpers.close_all_layers(session.page)
-
-    # 列表数据是快照：每次轮询重新搜索（会触发后台 settle，把抽取状态落为已抽名单）
-    def _extract_done() -> bool:
-        list_page.search(name)
-        return "已抽名单" in list_page.extract_status_of(name)
-
-    wait_until(_extract_done, timeout_s=150,
-               message="拨号登记后列表抽取状态未变为“已抽名单”")
-    print("[S11] 抽取完成（列表抽取状态=已抽名单）OK")
-    ctx["expert_uuids"] = expert_uuids
+    page = SurveyExtractPage(list_page, session)
+    frame = page.open_extract(name)
+    start, end = page.fill_offline_plan(
+        frame, gather_place=GATHER_PLACE, gather_minutes=GATHER_LEAD_MINUTES)
+    ctx["gather_time"], ctx["gather_end_time"] = start, end
+    page.save_offline_plan(frame)
+    print(f"[S11] 线下论证规划已保存：论证 {start} ~ {end}，地点 {GATHER_PLACE}")
     return ctx

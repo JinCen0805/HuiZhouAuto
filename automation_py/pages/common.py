@@ -74,30 +74,80 @@ def confirm_or_msg(page, frame=None, timeout_ms: int = 10000) -> tuple[str, str]
 
 
 def find_row_by_text(frame, text: str, timeout_ms: int = READY_TIMEOUT_MS):
-    """按行文本查找可见表格行（返回 Locator，多匹配取第一个）。"""
+    """按行文本查找表格行（返回 Locator，多匹配取第一个）。
+
+    优先用 Playwright 的可见行定位；外壳偶尔会把模块文档的 body 布局压成 0 宽
+    （`bodyW=0` 但 innerW 正常、DOM 与行文本都在），此时 `:visible` 永远不命中，
+    退回按 DOM 打标记定位——后续点击用原生 click，不受零尺寸布局影响。
+    """
     deadline = time.time() + timeout_ms / 1000
     rows = frame.locator(f"{VISIBLE_VIEW} tr", has_text=text)
     while time.time() < deadline:
         if rows.count() > 0:
             return rows.first
         frame.wait_for_timeout(200)
+    try:
+        found = frame.evaluate(
+            """(t) => {
+                const rows = Array.from(document.querySelectorAll('.layui-table-view tbody tr'));
+                for (let i = 0; i < rows.length; i++) {
+                    if ((rows[i].innerText || '').includes(t)) {
+                        rows[i].setAttribute('data-auto-row', '1');
+                        return true;
+                    }
+                }
+                return false;
+            }""", text)
+        if found:
+            return frame.locator('tr[data-auto-row="1"]').first
+    except Exception:  # noqa: BLE001 - 兜底失败才报错
+        pass
+    # 失败诊断：表格数量/可见宽度/行文本，区分“表格不可见”和“行文本不匹配”
+    try:
+        stats = frame.evaluate(
+            """() => {
+                const views = Array.from(document.querySelectorAll('.layui-table-view'));
+                return {
+                    views: views.length,
+                    visible: views.map(v => Math.round(v.getBoundingClientRect().width)),
+                    bodyW: Math.round(document.body.getBoundingClientRect().width),
+                    innerW: window.innerWidth,
+                    visibility: document.visibilityState,
+                    rows: Array.from(document.querySelectorAll('.layui-table-view tbody tr'))
+                        .slice(0, 5).map(tr => (tr.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 90)),
+                };
+            }""")
+    except Exception as exc:  # noqa: BLE001 - 诊断信息读不到不影响主流程
+        stats = f"读取失败：{exc}"
     body = frame.locator("body").inner_text(timeout=5000)
-    raise LookupError(f"未找到包含 {text!r} 的表格行；页面文本：{body[:300]!r}")
+    raise LookupError(
+        f"未找到包含 {text!r} 的表格行；表格诊断={stats}；页面文本：{body[:400]!r}")
 
 
 def click_row_event(page, frame, row_text: str, event: str) -> None:
-    """点击某行内 `button[lay-event=event]`；优先点固定列中的可见按钮。"""
+    """点击某行内 `button[lay-event=event]`；优先点固定列中的可见按钮。
+
+    外层布局异常（模块文档 body 宽 0）时 Playwright 的可点性检查会超时，
+    退回原生 `el.click()`——jQuery 委托事件对原生 click 同样生效。
+    """
     selector = f"button[lay-event='{event}']"
     fixed_button = frame.locator(
         f"{VISIBLE_VIEW} .layui-table-fixed tr", has_text=row_text
     ).locator(selector)
     if fixed_button.count() > 0:
-        fixed_button.first.click(force=True)
-        return
+        try:
+            fixed_button.first.click(force=True, timeout=5000)
+            return
+        except Exception:  # noqa: BLE001 - 零尺寸布局下改用原生 click
+            js_click(fixed_button.first)
+            return
     row = find_row_by_text(frame, row_text)
     button = row.locator(selector)
     if button.count() > 0:
-        button.first.click(force=True)
+        try:
+            button.first.click(force=True, timeout=5000)
+        except Exception:  # noqa: BLE001 - 零尺寸布局下改用原生 click
+            js_click(button.first)
         return
     raise LookupError(f"行 {row_text!r} 中未找到按钮 lay-event={event!r}")
 

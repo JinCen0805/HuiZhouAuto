@@ -18,6 +18,7 @@ pytestmark = pytest.mark.p1
 def test_survey_info_and_publish(flow_sessions, config, run_id):
     applicant = flow_sessions["applicant"]
     supervisor = flow_sessions["supervisor"]
+    director = flow_sessions["director"]
 
     ctx = {"run_id": run_id, "project_name": f"{run_id}-调研项目"}
     print(f"\n[P1] runId={ctx['run_id']}")
@@ -30,8 +31,8 @@ def test_survey_info_and_publish(flow_sessions, config, run_id):
     # S06 完善调研信息
     s06_survey_info(applicant, ctx)
 
-    # S07 公告发布
-    s07_notice(applicant, ctx)
+    # S07 公告：提交主任审核 → 主任审核 → 设置时间发布
+    s07_notice(applicant, ctx, director_session=director)
 
     assert ctx.get("survey_published") is True
     print("\n[P1] 调研信息与公告发布通过")

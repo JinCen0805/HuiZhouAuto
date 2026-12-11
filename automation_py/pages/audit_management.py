@@ -156,7 +156,22 @@ class AuditManagementPage:
             raise AssertionError(f"不能推送审计：{blocked.first.get_attribute('title')}")
         js_click(row.locator('[lay-event="push"]'))
         picker = self.page.locator(".layui-layer.audit-auditor-layer")
-        picker.wait_for(state="visible", timeout=READY_TIMEOUT_MS)
+        # 2026-12-09 起：审计部退回后再推送会沿用原审计员，命中候选时**不弹选择框**，
+        # 直接提交并提示「已推送审计」；两种分支都要兼容。
+        deadline = time.time() + READY_TIMEOUT_MS / 1000
+        while time.time() < deadline:
+            if picker.count() > 0 and picker.first.is_visible():
+                break
+            node = self.page.locator(".layui-layer-msg")
+            if node.count() > 0:
+                message = (node.last.inner_text() or "").strip()
+                if "已推送审计" in message:
+                    print(f"[S16] 推送审计提示：{message}（沿用原审计员，未弹选择框）")
+                    self.search(project_name)
+                    return self.status_of(project_name)
+            self.page.wait_for_timeout(300)
+        else:
+            raise AssertionError("推送审计后既未弹审计员选择框，也未提示已推送审计")
         radios = picker.locator('input[name="auditPushAuditor"]')
         deadline = time.time() + 15
         while radios.count() == 0 and time.time() < deadline:

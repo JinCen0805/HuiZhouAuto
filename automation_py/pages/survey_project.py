@@ -1,6 +1,7 @@
-"""调研项目管理页（S06/S07）：完善调研信息 → 编辑公告 → 发布。"""
+"""调研项目管理页（S06/S07）：完善调研信息 → 编辑公告并提交主任审核 → 设置时间发布。"""
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 
 from core import browser as browser_helpers
@@ -12,6 +13,7 @@ MODULE_URL = (
 MENU_ID = "0000001000001"
 EDIT_URL_PATTERN = "surveyProject/edit.html"
 NOTICE_URL_PATTERN = "surveyProject/notice.html"
+SET_TIME_URL_PATTERN = "surveyProject/setTime.html"
 
 
 def fmt_time(dt: datetime) -> str:
@@ -92,21 +94,21 @@ class SurveyProjectPage:
         return actual
 
     def fill_edit(self, edit_frame, indicators: list[tuple[str, str, str]] | None = None,
-                  end_minutes: float = 7 * 24 * 60, project_name: str = "") -> tuple[str, str]:
-        """填写调研信息：联系电话/起止时间/概况 + 三类评审指标各至少一条；返回 (start, end)。
+                  project_name: str = "") -> None:
+        """填写调研信息：联系电话/项目概况 + 评审指标（质量安全指标，合计至少一条）。
 
+        2026-12-10 市场调研一期改造后，「调研开始/结束时间」已从本弹窗移除，
+        改由 S07「设置时间」弹窗（setTime.html）在公告主任审核通过后填写，
+        这里再填 startTime/endTime 会因元素不存在直接超时。
         填表前先等详情回填完成（见 `wait_edit_ready`），否则晚到的回填会覆盖已填内容。
         """
         self.wait_edit_ready(edit_frame, project_name)
-        start, end = survey_time_window(end_minutes=end_minutes)
         edit_frame.locator("[idname='handlerPhone']").wait_for(state="visible", timeout=15000)
         edit_frame.fill("[idname='handlerPhone']", "13800138000")
-        edit_frame.fill("[idname='startTime']", start)
-        edit_frame.fill("[idname='endTime']", end)
         edit_frame.fill("[idname='projectSummary']",
                         "自动化测试调研项目概况：用于验证采购前置流程自动化。")
 
-        # 三类评审指标各新增一条（质量=1 / 安全=2 / 技术=3）
+        # 三类指标各新增一条（质量=1 / 安全=2 / 技术=3；后端只要求合计 ≥1 条）
         rows = indicators or [
             ("1", "质量指标", "产品应符合国家及行业质量标准。"),
             ("2", "安全指标", "产品应满足医院安全使用要求。"),
@@ -121,7 +123,6 @@ class SurveyProjectPage:
             pane.locator(".idx-name").last.fill(name)
             pane.locator(".idx-rule").last.fill(rule)
         edit_frame.wait_for_timeout(300)
-        return start, end
 
     def save_edit(self) -> None:
         """点「保存」，以编辑 iframe 关闭作为保存生效信号；未关闭时带页面提示直接报错。
@@ -157,7 +158,18 @@ class SurveyProjectPage:
                 continue
         return ""
 
-    # ── S07 编辑公告 / 发布 ──────────────────────────────────
+    # ── S07 编辑公告 / 主任审核 / 设置时间发布 ──────────────
+    def _click_layer_button(self, text: str, timeout_ms: int = 15000) -> None:
+        """点顶层 layer 弹窗按钮（**精确**文案匹配）。
+
+        「编辑公告」弹窗的按钮是 保存 / 保存并提交主任审核 / 关闭，子串匹配「保存」
+        会命中最长的「保存并提交主任审核」，因此必须整串精确匹配。
+        """
+        pattern = re.compile(r"^\s*" + re.escape(text) + r"\s*$")
+        button = self.page.locator(".layui-layer-btn a", has_text=pattern).last
+        button.wait_for(state="visible", timeout=timeout_ms)
+        button.click()
+
     def open_notice(self, project_name: str):
         click_row_event(self.page, self.frame, project_name, "editNotice")
         frame = browser_helpers.get_frame(self.page, NOTICE_URL_PATTERN)
@@ -179,16 +191,44 @@ class SurveyProjectPage:
             timeout=timeout_ms,
         )
 
-    def publish_by_dialog(self, notice_frame) -> None:
-        """点击公告弹窗第二按钮“定时发布”（开始时间已过 → 立即发布），并确认。"""
-        button = self.page.locator(".layui-layer-btn a", has_text="定时发布").last
-        button.wait_for(state="visible", timeout=10000)
-        button.click()
+    def submit_notice_for_audit(self) -> str:
+        """「编辑公告」弹窗点【保存并提交主任审核】→ 确认 → 返回页面提示。
+
+        2026-12-10 起提交入口从列表行移进公告弹窗（先保存公告再起 BT26 主任审核流程），
+        列表状态随之进入「待主任审核内容」（state=13）。
+        """
+        self._click_layer_button("保存并提交主任审核")
         browser_helpers.confirm_dialog(self.page, None)
         self.page.wait_for_timeout(2000)
-        msg = browser_helpers.wait_for_msg(self.page, None, timeout_ms=8000)
-        if msg:
-            print(f"[S07] 发布提示：{msg}")
+        return browser_helpers.wait_for_msg(self.page, None, timeout_ms=8000)
+
+    def approve_notice_audit(self, project_name: str) -> str:
+        """主任侧：行内【审核调研公告】→【审核通过】→ 确认，返回页面提示。
+
+        按钮只在 state=13 且角色为承办部门主任（HANDLING_DEPT_DIRECTOR）时出现；
+        通过后状态进入「待发布调研公告」（state=3）。
+        """
+        click_row_event(self.page, self.frame, project_name, "directorAuditNotice")
+        self._click_layer_button("审核通过")
+        browser_helpers.confirm_dialog(self.page, None)
+        self.page.wait_for_timeout(2000)
+        return browser_helpers.wait_for_msg(self.page, None, timeout_ms=8000)
+
+    def set_time_and_publish(self, project_name: str, start: str, end: str) -> str:
+        """行内【设置时间】→ setTime 弹窗填起止时间 →【发布】→ 确认，返回页面提示。
+
+        开始时间已过 → 立即发布（mode=IMMEDIATE）；否则定时发布由后端定时任务扫描。
+        """
+        click_row_event(self.page, self.frame, project_name, "setTime")
+        frame = browser_helpers.get_frame(self.page, SET_TIME_URL_PATTERN)
+        frame.locator("#startTime").wait_for(state="visible", timeout=20000)
+        frame.wait_for_function("() => typeof window.buildSurveyTimes === 'function'", timeout=10000)
+        frame.fill("#startTime", start)
+        frame.fill("#endTime", end)
+        self._click_layer_button("发布")
+        browser_helpers.confirm_dialog(self.page, None)
+        self.page.wait_for_timeout(2000)
+        return browser_helpers.wait_for_msg(self.page, None, timeout_ms=8000)
 
     # ── 供应商侧：参与调研 / 提交响应 ─────────────────────────
     def open_participate(self, project_name: str):

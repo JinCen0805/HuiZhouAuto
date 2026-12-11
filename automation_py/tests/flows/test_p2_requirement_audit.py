@@ -45,7 +45,7 @@ def test_requirement_and_audit(flow_sessions, config, run_id):
     s04_supervisor(supervisor, ctx)
     s05_package(applicant, ctx)
     s06_survey_info(applicant, ctx)
-    s07_notice(applicant, ctx)
+    s07_notice(applicant, ctx, director_session=director)
     s08_supplier_reply(suppliers, ctx)
     s10_review(applicant, director, ctx)
     s11_extract(applicant, ctx)
