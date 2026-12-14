@@ -82,9 +82,9 @@ def main() -> int:
     # 纪检/审计账号的登录 key 只有本地栈需要同步（DB9→DB7）；线上由真实环境维护，不能碰本地 Docker
     if cfg.is_local:
         try:
-            from scripts.local_env import sync_redis_keys
+            from scripts.local_env import discipline_usernames, sync_redis_keys
 
-            synced = sync_redis_keys(["jjzr", "sjyj", "sjbzr"])
+            synced = sync_redis_keys(discipline_usernames())
             if synced:
                 print(f"[CLI] Redis key 同步：{synced}")
         except Exception as exc:  # noqa: BLE001 - 本地 docker 不可用时跳过

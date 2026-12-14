@@ -50,6 +50,31 @@ def sync_redis_keys(users: list[str]) -> list[str]:
 DISCIPLINE_USERS = ("jjzr", "sjyj", "sjbzr")
 
 
+def discipline_usernames() -> list[str]:
+    """纪检平台会校验登录态的账号名单：取账号配置里平台为「纪检监察平台」的角色。
+
+    2026-12-08 起新增可选角色「复核审计员」（本地为 sjyy）；原先同步名单写死
+    jjzr/sjyj/sjbzr，复核审计员登录后 DB7 没有 key，纪检列表/接口 401「登录已过期」，
+    S16 复核步骤必失败。这里从账号配置动态取，配了哪些纪检账号就同步哪些。
+    """
+    users: list[str] = []
+    try:
+        from core.env_profile import accounts, extra_accounts
+
+        for spec in list(accounts().values()) + list(extra_accounts().values()):
+            if len(spec) < 2:
+                continue
+            username, platform = spec[0], spec[1]
+            if username and "纪检" in (platform or "") and username not in users:
+                users.append(username)
+    except Exception:  # noqa: BLE001 - 配置读不到时回落固定名单
+        pass
+    for name in DISCIPLINE_USERS:
+        if name not in users:
+            users.append(name)
+    return users
+
+
 def sync_discipline_keys_if_local(cfg) -> list[str]:
     """本地环境把纪检/审计账号的登录 key 同步到 DB7；非本地或 docker 不可用时返回空列表。
 
@@ -58,7 +83,7 @@ def sync_discipline_keys_if_local(cfg) -> list[str]:
     if not bool(getattr(cfg, "is_local", False)):
         return []
     try:
-        return sync_redis_keys(list(DISCIPLINE_USERS))
+        return sync_redis_keys(discipline_usernames())
     except Exception as exc:  # noqa: BLE001 - 本地 docker 不可用等情况不阻断测试
         print(f"[local_env] Redis key 同步跳过：{exc}")
         return []

@@ -248,9 +248,9 @@ def check_jjjc_auth() -> str:
     if resp.status_code == 401 and CFG.is_local:
         # 本地栈 registers 写 DB9、discipline 读 DB7；栈重启后 key 未同步时先自愈一次再判定
         try:
-            from scripts.local_env import sync_redis_keys
+            from scripts.local_env import discipline_usernames, sync_redis_keys
 
-            if sync_redis_keys(["jjzr"]):
+            if sync_redis_keys(discipline_usernames()):
                 resp = session.get(path, headers={"Accept": "application/json"})
                 note = "（已自动同步 Redis DB9→DB7）"
         except Exception as exc:  # noqa: BLE001 - docker 不可用时沿用原失败提示

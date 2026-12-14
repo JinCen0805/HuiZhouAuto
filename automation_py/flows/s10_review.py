@@ -4,7 +4,8 @@
 - 送主任审批不再点名选人（`#pickSurveyDirectorSelect` 已删除），提交前只有一条确认；
 - 供应商响应门槛为 3 家（`MIN_REPLY_COUNT`）；
 - 主任评审入口仍是调研结果详情页的【一键通过】/【提交评审结论】，但其可用性取决于
-  后端返回的 `canDirectorReview`（要求 `hp_survey_round.director_user_id` 等于当前用户）。
+  后端返回的 `canDirectorReview`（2026-12-11 起按「承办部门主任角色 + 归口部门匹配 + state=10」
+  判定，不再比对已停写的 `hp_survey_round.director_user_id`）。
 """
 from __future__ import annotations
 

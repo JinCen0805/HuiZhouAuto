@@ -104,12 +104,14 @@ class SurveyResultPage:
                 hint = (node.inner_text() or "").strip()
             raise AssertionError(
                 "主任评审按钮不可用：【一键通过】未出现，后端 canDirectorReview=false"
-                f"（专员需 hp_survey_round.director_user_id=当前主任）；页面提示：{hint or '（空）'}"
+                f"（要求当前账号是承办部门主任且归口部门=项目 owner_dept_code）；页面提示：{hint or '（空）'}"
             ) from None
-        if pass_all.is_visible():
+        if pass_all.is_visible() and pass_all.is_enabled():
             pass_all.click()
             browser_helpers.confirm_dialog(self.page, detail_frame)
             detail_frame.wait_for_timeout(1500)
+        else:
+            print("[S10] 主任【一键通过】已不可点（可能已全部评完），跳过")
 
     def director_finish(self, detail_frame) -> None:
         finish = detail_frame.locator("#btnDirectorFinish")

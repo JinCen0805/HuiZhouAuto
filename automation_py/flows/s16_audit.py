@@ -42,9 +42,9 @@ def s16_audit(hp_session, auditor_session, audit_director_session,
     is_local = bool(getattr(getattr(hp_session, "cfg", None), "is_local", False))
     if is_local:
         try:
-            from scripts.local_env import sync_redis_keys
+            from scripts.local_env import discipline_usernames, sync_redis_keys
 
-            synced = sync_redis_keys(["sjyj", "sjbzr"])
+            synced = sync_redis_keys(discipline_usernames())
             if synced:
                 print(f"[S16] 本地 Redis key 同步：{synced}")
         except Exception as exc:  # noqa: BLE001 - 本地 docker 不可用时跳过

@@ -178,10 +178,20 @@ class JjjcPurchaseAuditPage:
         self.search(project_name)
         try:
             button = self._row_action(project_name, "reviewer")
-        except LookupError:
-            status = self.status_of(project_name)
+        except Exception as exc:  # noqa: BLE001 - 行不存在/超时都转成可读原因
+            hint = ""
+            try:
+                empty = self.frame.locator(".layui-none")
+                if empty.count() > 0:
+                    hint = (empty.first.inner_text() or "").strip()
+            except Exception:  # noqa: BLE001
+                pass
             raise AssertionError(
-                f"列表没有【复核办理】按钮：当前用户可能不是本单复核人（状态 {status!r}）") from None
+                f"复核审计员列表看不到本单/没有【复核办理】按钮（{type(exc).__name__}：{str(exc)[:80]}）"
+                f"{'；列表提示：' + hint if hint else ''}。"
+                "请确认：① 本单 reviewerUserId 是否为当前账号（复核审计员）；"
+                "② 本地复核审计员的登录 key 是否已同步 Redis DB7（登出重进或重启栈后需重新同步）。"
+            ) from None
         js_click(button)
         review = browser_helpers.get_frame(self.page, REVIEW_URL_PATTERN, timeout_ms=30000)
         review.locator("#auditOpinion").wait_for(state="visible", timeout=30000)

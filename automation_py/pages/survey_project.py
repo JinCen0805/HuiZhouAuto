@@ -261,6 +261,10 @@ class SurveyProjectPage:
             ("1", "注射泵流量精度", "流量精度应在 ±3% 以内。"),
             ("2", "电气安全", "符合医用电气设备安全通用要求。"),
         ]
+        # 2026-12-14 起货物类（bussinessType=D01）供应商技术参数每行必填品牌/规格/型号
+        # （前端校验「货物类调研第N行必须填写品牌、规格、型号」+ 后端同口径）；
+        # 三列只在货物类显示（表加 show-goods 类），非货物类不填。
+        goods = reply_frame.locator(".tech-table.show-goods").count() > 0
         # 确保有行；逐行填写
         for index, (nature, name, detail) in enumerate(tech):
             if index > 0:
@@ -269,6 +273,10 @@ class SurveyProjectPage:
             reply_frame.locator(".js-nature").nth(index).select_option(nature)
             reply_frame.locator(".js-name").nth(index).fill(name)
             reply_frame.locator(".js-tech").nth(index).fill(detail)
+            if goods:
+                reply_frame.locator(".js-brand").nth(index).fill("测试品牌")
+                reply_frame.locator(".js-spec").nth(index).fill("标准规格")
+                reply_frame.locator(".js-model").nth(index).fill("TEST-MODEL-01")
         reply_frame.locator("#specialRemark").fill("自动化测试响应：满足调研公告要求。")
 
     def submit_supplier_reply(self) -> None:

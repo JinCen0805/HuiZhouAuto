@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 GATHER_PLACE = "自动化测试会议室"
-# 论证开始时间提前量：S13 要等论证开始后才能上传结果，留 5 分钟便于失败重试
-GATHER_LEAD_MINUTES = 5
+# 论证开始时间提前量：S13 要等论证开始后才能上传结果。
+# 2026-12-14 起线下论证改版后，论证开始后列表仍保留「完善线下论证」入口，失败重试可自愈
+# （不再依赖「修改线下规划」），因此从 5 分钟收紧到 2 分钟，减少每条全链的空等。
+GATHER_LEAD_MINUTES = 2
 
 
 def s11_extract(session, ctx: dict) -> dict:

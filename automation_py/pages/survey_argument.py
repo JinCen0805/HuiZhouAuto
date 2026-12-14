@@ -157,15 +157,27 @@ class SurveyArgumentPage:
         )
 
     def submit_offline_result(self, frame, timeout_s: int = 40) -> str:
-        """点「提交并完成论证」→ 二次确认（提交后锁定）→ 等弹窗关闭，返回页面提示。"""
+        """点「提交并完成论证」→ 二次确认（提交后锁定）→ 等弹窗关闭，返回页面提示。
+
+        提交成功后页面先弹提示、约 0.6s 后自动关闭弹窗；此时再对 iframe 调
+        wait_for_timeout 会报 `Frame was detached`，因此轮询统一用 page。
+        """
         frame.locator("#submitResult").click()
         browser_helpers.confirm_dialog(self.page, frame, timeout_ms=30000)
-        msg = browser_helpers.wait_for_msg(self.page, frame, timeout_ms=15000)
         deadline = time.time() + timeout_s
+        msg = ""
         while time.time() < deadline:
-            if not any(OFFLINE_URL_PATTERN in f.url for f in self.page.frames):
-                if "成功" in msg or "已提交" in msg:
-                    return msg
+            try:
+                node = self.page.locator(".layui-layer-msg")
+                if node.count() > 0:
+                    text = (node.last.inner_text() or "").strip()
+                    if text:
+                        msg = text
+            except Exception:  # noqa: BLE001 - 提示层被销毁等情况忽略
+                pass
+            if not any(OFFLINE_URL_PATTERN in (f.url or "") for f in self.page.frames):
+                if any(word in msg for word in ("失败", "不能", "请先", "错误")):
+                    raise AssertionError(f"提交线下论证结果失败：{msg}")
                 return msg or "已提交（无提示信息）"
-            frame.wait_for_timeout(300)
+            self.page.wait_for_timeout(300)
         raise AssertionError(f"提交线下论证结果后弹窗未关闭：{msg or '无提示信息'}")

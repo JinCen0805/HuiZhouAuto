@@ -2,8 +2,9 @@
 
 > 代码/能力/环境发生变化时更新本文件，用于跨会话交接；单次验证不逐条记录。
 > **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。
-> 2026-12-11 被控系统同步后：S01~S11 已在新代码上本地跑通，S13 起被被控系统两处新缺陷挡住
-> （见文末「2026-12-11」一节），六方式全链暂无法端到端回归。**
+> 2026-12-15 被控系统同步后：S01~S20 全链已本地跑通（方式 2 续跑 + 六方式全新单回归，见文末
+> 「2026-12-15」一节）。注意 S13 仍受被控系统缺陷（过程材料包 `说明.txt`/`.csv` 被文件服务白名单拒）
+> 影响：本地验证期间临时放行 `upload.types`，未改仓库，验证后已恢复；默认配置下 S13 仍会 500。**
 
 ## 总览
 
@@ -755,3 +756,80 @@
   - S16 纪检三段式（主审选复核审计员+签名、复核、主任意见）本地未验证（依赖 S13 通过）。
   - 4 个全链 flow 用例（`test_p1_review`/`test_p2_requirement_audit`/`test_p3_procurement`/
     `test_p1_argument`）在当前新代码上会卡 S10（厂商缺陷），修复后应回绿。
+
+## 2026-12-15 被控系统同步后的本地验证（v2 分支）
+
+- 同步范围：12-15 02:14～02:16 fast-forward（相对 12-11 同步点）：openresty 36 提交、
+  hospital-procurement 28、ebidding-business-approval 18、GovernmentProcurement 9、
+  procurement-execution 3、discipline-supervision 1、db 3（部署补丁包）、registers 2、
+  serviceplatform 1。本地栈 02:59～03:16 已在新代码上重启；Liquibase 到 `20261214-002`
+  （`event_type`、技术参数 `brand/spec/model` 两批迁移已执行）。
+- 环境：`env_check.py` PASS 44 / WARN 0 / FAIL 0；`pytest -q tests/unit` **60 passed**。
+- 上轮两处被控系统缺陷进展：
+  - **S10（已修）**：`95923866`（12-11 14:53）读侧改归口判定——结果列表按 `owner_dept_code` 过滤、
+    详情 `canDirectorReview = 主任角色 + assertResultAccess + state=10`，不再比对已停写的
+    `round.director_user_id`。12-15 同步已带上；本地实测**无需补任何字段**，S10 90.7s 通过。
+  - **S13 500（根因查明，仍属被控系统缺陷）**：过程材料包 `HpSurveyArchivePackService.writeQccSection`
+    在未生成背调报告（QCC）时写 `说明.txt`，线下论证名单还会写 `.csv`；12-10 `5f0883f3` 起
+    `HpSurveyProcessPackAttachService.ensureAttached` 逐文件上传，第二个文件起走
+    `saveGeneratedFreeFile → doUploadBytes`；filemanagerservice 的 `upload.types` 白名单
+    无 `txt/csv` → 拒绝 `禁止上传该类型文件('txt')` → 500、整单回滚。影响所有未生成背调的调研单
+    （自动化链不主动发起背调）与所有线下论证；线上 `filemanagerservice/confs` 同样无 txt/csv。
+    **本地验证临时**在 runtime overlay 的 `upload.types` 追加 `txt,csv` 并重启 filemanagerservice
+    （未改仓库；备份 `reports/sync-20261215/fileserver-app.properties.bak`，验证后恢复原值），S13 即通过。
+- 代码适配（本次，v2）：
+  - **S08**：货物类（D01）供应商技术参数每行必填「品牌/规格/型号」（12-14 `7f6a7621`/`bee121eb`；
+    前端「货物类调研第N行必须填写品牌、规格、型号」+ 后端 `validateGoodsBrandSpecModel`）。
+    `fill_supplier_reply` 检测 `.tech-table.show-goods` 后逐行填 `.js-brand/.js-spec/.js-model`；
+    发起人侧不强制（S06 不受影响）。
+  - **S13**：提交成功后页面约 0.6s 自动关窗，旧 `submit_offline_result` 在轮询里对 iframe 调
+    `wait_for_timeout` 抛 `Frame was detached`；改用 page 轮询 + 收集提示，失败文案才报错。
+  - **S16 本地环境**：纪检复核审计员（`auditorReviewer`=sjyy）登录 key 未同步 Redis DB7 →
+    `/jjjc/purchaseAudit/page` 401「登录已过期」→ 列表空、复核步骤 20s 超时。新增
+    `scripts/local_env.discipline_usernames()`：按账号配置动态取平台为「纪检监察平台」的角色
+    （含可选复核审计员）；`run_full_chain`/`flows/s16_audit`/`env_check`/pytest 夹具统一使用；
+    新增单测 `tests/unit/test_discipline_usernames.py`（2 例）。
+  - **S10**：`director_pass_all` 先判 `is_enabled()` 再点（避免按钮已灰仍等确认框）；错误提示与
+    注释改为归口口径。
+  - **S11**：`GATHER_LEAD_MINUTES` 5→2 分钟——线下论证开始后列表仍保留「完善线下论证」，失败重试
+    可自愈，每条全链省约 3 分钟；`S13` 首跑 155～156s（含约 2 分钟等待）。
+  - **审批工作台**：新「退回上一节点」可选、驳回改「驳回发起人」、确认文案改「确定通过？」、
+    点【办理】前先查 `/workflow/task/backoff/tasks/{taskId}`；实测与自动化兼容（按 `value=1` 选通过、
+    只等 `.layui-layer-btn0` 与「办理成功」），无需改选择器。
+  - **BT13 节点 1/2 候选人收紧**（12-11 `15e71cf0`）：按承办干事部门管辖解析；本地 cbbm1 部门=医务部，
+    zhaoliu/libai 均有 NGR 角色 + 医务部 manageorg（SP），S20 六节点实测通过。
+  - 顺带核对无需改动的项：S06 编辑页货物类三列表单（不强制）、S07 公告审核通过后清旧时间（利好）、
+    S10 防重复审核闸/按钮显隐、调研结果「记录」时间线、`fill.html`/`situation.html` 新增展示、
+    S15/S16/S17/S18 锚点、BT6 评标方式口径、采购申请状态枚举与 `STATUS_TO_STEP`、
+    `procurementApply` 仅附件下载方式变化、S20 待办列与三层 iframe。
+- 验证（**全部本地，未触碰线上**）：
+  - **方式 2 全链**：`HW-YWB-CG20260231` → `EP-20261223` A6，`status=9 采购中`；分三段完成
+    （`M2-R01` S01~S13 首次 S13 500；放行后 `M2-R02` S13~S16；`M2-R03` S16~S20，S16 22.5s、
+    S19 56.5s、S20 117.8s），报告 `reports/UI自动化-20261215-M2-R0{1,2,3}/`。
+  - **六方式全新单回归**（放行文件服务 txt/csv 后，顺序执行、均 0 次重试；详见下表）。
+  - 单测 60 passed；`env_check` PASS 44；本地库核对采购申请 status=9、审计 audit_status=2/
+    workflow_mode=3、执行项目 A6。
+- 待跟进：
+  - 厂商修 S13 的 `说明.txt`/`.csv` 上传问题（跳过/转换这些文件，或各环境 filemanager 放行类型）；
+    修前本地跑 S13 需临时放行：在 `%LOCALAPPDATA%\HuiZhouProject\local-stack\generated\runtime\filemanagerservice-*\appConf\app.properties`
+    的 `upload.types` 末尾追加 `,txt,csv` 并重启 filemanagerservice（runtime overlay，不属仓库文件；详见
+    `docs/问题台账.md` §8/§9，仅本机维护）。
+  - 4 个全链 flow 用例未逐条重跑（单条约 10 分钟）；S10/S16/S08 修复后应能通过，但默认配置下仍会卡 S13 500。
+  - 慢环境可把 `survey_end_minutes` 1.5 分钟调大（货物类 S08 需填三列，本地 24s 安全）。
+  - 既有项未动：`STATUS_TO_STEP` 缺 20/21、BT13 紧急分支节点表、`state=8` 调研单续跑。
+
+### 六方式回归（2026-12-15，本地，放行 txt/csv 后）
+
+| 方式 | runId | 申请单 | 执行项目 | 结果 |
+|---|---|---|---|---|
+| 1 委托采购 | `UI自动化-20261215-M1-REG` | HW-YWB-CG20260232 | EP-20261224 A6 | success / 采购中 |
+| 2 比选采购 | `UI自动化-20261215-M2-REG` | HW-YWB-CG20260233 | EP-20261225 A6 | success / 采购中 |
+| 3 竞争谈判采购 | `UI自动化-20261215-M3-REG` | HW-YWB-CG20260234 | EP-20261226 A6 | success / 采购中 |
+| 4 唯一来源谈判采购 | `UI自动化-20261215-M4-REG` | HW-YWB-CG20260235 | EP-20261227 A6 | success / 采购中 |
+| 7 院内议价 | `UI自动化-20261215-M7Y-REG` | HW-YWB-CG20260236 | EP-20261228 A7 | success / 采购中 |
+| 7 院内比价 | `UI自动化-20261215-M7B-REG` | HW-YWB-CG20260237 | EP-20261229 A7 | success / 采购中 |
+
+报告目录：`automation_py/reports/UI自动化-20261215-M{1,2,3,4,7Y,7B}-REG/`（每条含 console.log / report.json / report.html）。
+六条均 0 次重试、约 11.4 分钟/条（S13 约 156s 含 2 分钟等论证开始、S16 约 52～55s、S19 约 53～55s、
+S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执行项目 1/2/3/4 为 A6、7 议价/比价 为 A7。
+
