@@ -774,7 +774,8 @@
     `HpSurveyProcessPackAttachService.ensureAttached` 逐文件上传，第二个文件起走
     `saveGeneratedFreeFile → doUploadBytes`；filemanagerservice 的 `upload.types` 白名单
     无 `txt/csv` → 拒绝 `禁止上传该类型文件('txt')` → 500、整单回滚。影响所有未生成背调的调研单
-    （自动化链不主动发起背调）与所有线下论证；线上 `filemanagerservice/confs` 同样无 txt/csv。
+    （自动化链不主动发起背调）与所有线下论证。**线上 215 已核查（12-15 只读）**：线上同路径实际成功、
+    `说明.txt`/`.csv` 可下载，问题只在本地默认 filemanager 配置（详见下「线上 215 只读核查」）。
     **本地验证临时**在 runtime overlay 的 `upload.types` 追加 `txt,csv` 并重启 filemanagerservice
     （未改仓库；备份 `reports/sync-20261215/fileserver-app.properties.bak`，验证后恢复原值），S13 即通过。
 - 代码适配（本次，v2）：
@@ -802,7 +803,7 @@
     S10 防重复审核闸/按钮显隐、调研结果「记录」时间线、`fill.html`/`situation.html` 新增展示、
     S15/S16/S17/S18 锚点、BT6 评标方式口径、采购申请状态枚举与 `STATUS_TO_STEP`、
     `procurementApply` 仅附件下载方式变化、S20 待办列与三层 iframe。
-- 验证（**全部本地，未触碰线上**）：
+- 验证（**业务数据全部本地，未触碰线上数据**；线上仅做只读核查，见下）：
   - **方式 2 全链**：`HW-YWB-CG20260231` → `EP-20261223` A6，`status=9 采购中`；分三段完成
     （`M2-R01` S01~S13 首次 S13 500；放行后 `M2-R02` S13~S16；`M2-R03` S16~S20，S16 22.5s、
     S19 56.5s、S20 117.8s），报告 `reports/UI自动化-20261215-M2-R0{1,2,3}/`。
@@ -814,6 +815,9 @@
     修前本地跑 S13 需临时放行：在 `%LOCALAPPDATA%\HuiZhouProject\local-stack\generated\runtime\filemanagerservice-*\appConf\app.properties`
     的 `upload.types` 末尾追加 `,txt,csv` 并重启 filemanagerservice（runtime overlay，不属仓库文件；详见
     `docs/问题台账.md` §8/§9，仅本机维护）。
+  - **线上 215**：当前实测不触发（线上文件服务放行并存储了 txt/csv），但仓库 21 套 `filemanagerservice/confs`
+    均无 txt/csv → 线上靠部署层配置放行；建议厂商确认 215 的 `upload.types` 已持久化（或直接代码侧修复，
+    不再依赖配置），否则重部署可能回归；12-15 15:29 同步后暂无新的线上线下论证提交可复核。
   - 4 个全链 flow 用例未逐条重跑（单条约 10 分钟）；S10/S16/S08 修复后应能通过，但默认配置下仍会卡 S13 500。
   - 慢环境可把 `survey_end_minutes` 1.5 分钟调大（货物类 S08 需填三列，本地 24s 安全）。
   - 既有项未动：`STATUS_TO_STEP` 缺 20/21、BT13 紧急分支节点表、`state=8` 调研单续跑。
@@ -832,4 +836,33 @@
 报告目录：`automation_py/reports/UI自动化-20261215-M{1,2,3,4,7Y,7B}-REG/`（每条含 console.log / report.json / report.html）。
 六条均 0 次重试、约 11.4 分钟/条（S13 约 156s 含 2 分钟等论证开始、S16 约 52～55s、S19 约 53～55s、
 S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执行项目 1/2/3/4 为 A6、7 议价/比价 为 A7。
+
+### 线上 215 只读核查（2026-12-15 下午，未写线上业务数据）
+
+结论：**线上 215 没有 S13 的 txt/csv 白名单问题**（同一路径线上实际成功过），该 500 只在本地栈默认配置
+（以及任何未放行 txt/csv 的环境）出现。依据：
+
+- **线上版本**：215 的 5 个静态页（`participate.html`/`list.html`/`offline.html`/`setTime.html`/
+  `todoTaskList.html`）与 `D:\Desktop\HZonline` 快照（12-15 15:29 同步）逐字节一致（SHA256 相同），
+  说明 215 已含 12-11/12-14/12-15 前端改动；`HZonline\hospital-procurement` 12-11 16:21 同步点
+  `c4e8161a` 已含 `5f0883f3`（逐文件上传）。
+- **线上同路径成功实证**：线上审计 `a33621a0…`（申请单 `HW-YWB-CG20260230` / 项目「医务部货物类采购项目」，
+  论证方式=线下、QCC=NONE，触发条件与本地 500 完全相同）创建于 **12-11 16:43:50**（线上 16:21 同步之后），
+  其过程材料为**逐文件**共 12 个（`5f0883f3` 新路径格式，非旧 ZIP），其中：
+  - `说明.txt`（fileId `2933EF3E…`）线上可下载，内容「本轮尚未生成背调报告。」；
+  - `医务部货物类采购项目线下论证参加人员名单.csv`（fileId `908310D8…`）线上可下载，内容为真实名单；
+  - 另含公告 PDF、3 家响应 PDF、技术参数表 xlsx、论证报告 PDF 等。
+  → 线上文件服务接受并存储了 `txt`/`csv`，所以线上走该路径不会 500。
+- **12-11 16:43 那次成功是线上而非本地**：本地 FileService 日志 12-11 活动止于 14:21:24（本地栈当时已停，
+  `ebidding-goverment-procurement.log.2026-12-11` 末条同为 14:21:24），且上述 fileId 的物理文件不在本地
+  `fileserver\storage`、却在 215 可下载；本地库里的这条审计/附件记录来自 12-15 02:14 从线上恢复的库快照
+  （所以日志盘点时被误当作「本地曾成功」）。
+- **差异来源**：仓库 `filemanagerservice/confs` 21 套环境配置均无 `txt,csv`；线上 215 的部署配置显然额外放行了
+  这两类（部署层/运维配置，不在仓库 confs 里）。本地 local-stack 每次启动按
+  `filemanagerservice/target/classes/appConf/app.properties`（无 txt/csv）生成 runtime overlay，故必现 500。
+- **限制/风险**：线上审计列表最新仍为 12-11（16:43、17:53），12-15 15:29 同步之后没有新的线下论证提交记录，
+  且为「不动线上数据」未做线上上传试传；`filemanagerservice` 仓库自 09-04 未变。若 12-15 的发布重建过
+  线上 filemanagerservice 且回到仓库默认配置，可能回归——建议厂商确认 215 的 `upload.types` 含 `txt,csv`
+  （并持久化），或按代码侧方案（跳过/转换 `说明.txt`、名单 CSV→xlsx）根治，本地/线上都不再依赖配置。
+
 
