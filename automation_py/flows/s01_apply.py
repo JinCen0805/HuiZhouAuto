@@ -18,6 +18,7 @@ def _pick_group(page, plan_count: int, blocked: set[str], strict: bool = True) -
         for group in page.selectable_plan_groups():
             usable = [row for row in group
                       if str(row.get("uuid") or "") not in blocked
+                      and str(row.get("gov") or "") != "是"
                       and (not strict or row.get("eligible"))]
             if len(usable) >= plan_count:
                 print(f"[S01] 第 {page_no} 页选中 {len(usable[:plan_count])} 个预算计划"
@@ -95,10 +96,16 @@ def s01_apply(session, ctx: dict) -> dict:
         blocked: set[str] = set()   # 后端拒绝过的计划（uuid 或行文本）
         saved = False
         pages_seen = 0
+        plan_keyword = ctx.get("plan_keyword") or ""
         for _attempt in range(10):
+            if plan_keyword:
+                # 单条发起也支持 --plan-keyword（此前只有多计划分支过滤）：用于指定某类计划，
+                # 例如 12-21 用「种子」避开 category_code 超长的 2027 计划（见问题台账 §9）。
+                page.search_plans(plan_keyword)
             entries = page.selectable_plan_entries()
             pool = [e for e in entries
-                    if e["text"] not in tried and (e.get("uuid") or e["text"]) not in blocked]
+                    if e["text"] not in tried and (e.get("uuid") or e["text"]) not in blocked
+                    and str(e.get("gov") or "") != "是"]
             # 优先选后端会放行的计划（已生效/审批通过/未引用），没有才退回普通候选
             candidate = next((e for e in pool if e.get("eligible", True)), None) \
                 or (pool[0] if pool else None)

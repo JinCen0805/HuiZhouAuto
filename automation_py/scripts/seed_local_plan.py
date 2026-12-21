@@ -64,6 +64,7 @@ def main() -> int:
                 WHERE is_deleted=0 AND status IN ('未执行','储备中','active')
                   AND approval_status='APPROVED' AND is_quoted=0
                   AND government_procurement IN ('是','否')
+                  AND parent_uuid IS NULL
                 ORDER BY create_time DESC LIMIT 1
             """)
             source = cur.fetchone()
@@ -98,6 +99,10 @@ def main() -> int:
                     "approval_status": "APPROVED",
                     "is_quoted": 0,
                     "is_deleted": 0,
+                    # 2026-12-20 起支持二级子计划：克隆时不能继承来源计划的父级，
+                    # 否则种出来的是挂在别的部门父计划下的孤儿“子计划”（后端仍可引用，
+                    # 但预算树/父子额度口径会被污染）。种子一律产出一级计划。
+                    "parent_uuid": None,
                     "owner_purchase_request_id": None,
                     "purchase_application_code": None,
                     "government_procurement": "否",

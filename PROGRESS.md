@@ -2,9 +2,9 @@
 
 > 代码/能力/环境发生变化时更新本文件，用于跨会话交接；单次验证不逐条记录。
 > **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。
-> 2026-12-15 被控系统同步后：S01~S20 全链已本地跑通（方式 2 续跑 + 六方式全新单回归，见文末
-> 「2026-12-15」一节）。注意 S13 仍受被控系统缺陷（过程材料包 `说明.txt`/`.csv` 被文件服务白名单拒）
-> 影响：本地验证期间临时放行 `upload.types`，未改仓库，验证后已恢复；默认配置下 S13 仍会 500。**
+> 2026-12-21 被控系统同步后：本地重新验证，S01~S20 全链跑通（方式 2 + 六方式回归，见文末「2026-12-21」一节）；
+> S13 的 txt/csv 白名单缺陷已由 `f3cfde3` 根治（`upload.types` 放行 `txt,csv,html`；本地 local-stack 不自动
+> 构建 filemanagerservice，需按该节命令重建后生效）。**
 
 ## 总览
 
@@ -872,5 +872,83 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
 - **仍建议**：厂商把 215 的 `upload.types` 放行 `txt,csv` 持久化到部署配置/仓库，或按代码侧方案
   （跳过/转换 `说明.txt`、名单 CSV→xlsx）根治，本地/线上/重部署都不再依赖环境配置；否则线上重部署
   filemanagerservice 若回到默认白名单仍可能回归。
+
+
+## 2026-12-21 被控系统同步后的本地验证（v2 分支）
+
+- 同步范围：12-15→12-21 大批量更新：openresty 122 提交、hospital-procurement 64、ebidding-business-approval 37、
+  GovernmentProcurement 21、db 12、discipline-supervision 8、procurement-execution 7、templateservice 3、
+  registers 2、filemanagerservice 1（`f3cfde3` 上传白名单放行 `txt,csv,html`）；professor 0。
+  本地栈 12-21 16:47～17:05 重启；Liquibase 到 `20261220-002`。
+- 环境：`env_check.py` PASS 44 / WARN 0 / FAIL 0（先重建 filemanagerservice，见下）；`pytest -q tests/unit` **60 passed**。
+  **未触碰线上**。
+- 关键发现与改动：
+  - **S13 的 txt/csv 500 已由 `f3cfde3` 根治**（`upload.types` 追加 `txt,csv,html`）。但本地 `local-stack` 的
+    `filemanager-jar` **只运行既有 `target` jar + 用 `target/classes/appConf` 生成 runtime overlay，不自动构建**；
+    本地旧 `target`（10-29 构建 / 11-02 classes）仍无 txt/csv → 需手动重建（Maven 3.9 下 pom 的 shade 1.2.1 不可用）：
+    ```
+    set JAVA_HOME=C:\Users\Grayson\.jdks\corretto-1.8.0_512
+    cd D:\Desktop\HuiZhouProject\filemanagerservice
+    mvn -o -DskipTests clean compile
+    mvn -o -DskipTests jar:jar org.apache.maven.plugins:maven-shade-plugin:3.2.4:shade
+    # 再 local-stack.ps1 start-service -Service filemanagerservice（会新建 runtime overlay）
+    ```
+    **必须 JDK8 + clean compile**：第一次残留的编译产物 `ResponseUtils.class` 带 `Unresolved compilation problems:
+    MimetypesFileTypeMap cannot be resolved` → 下载任务在 `setContentTypeHeader` 抛 `java.lang.Error`，被
+    `BusinessExecutor.submit` 的 Future 吞掉（无日志无响应）→ filemanager **17707 下载全部挂起**（`/health` 正常）→
+    新版 `HpSurveyArchivePackService.downloadFile`（`fileservice.downLoadServerUrl.internal`，S13 过程材料挂接时按
+    fileId 下载原件）卡死、事务持 `hp_survey_argument` 行锁 → S13 提交/后续保存请求超时（`无提示信息`）、MySQL `LOCK WAIT`。
+    干净重编后 17707 下载恢复（curl `200 / 0.1s`），S13 通过。**本地构建坑，非被控系统缺陷**。
+  - **S01 二级子计划**（12-20 `0e27dcec`/`e8c3f955`）：`project_reserve.parent_uuid` / `ReserveLibraryVO.childCount`；
+    后端拒「有子计划的父计划」（`该计划已包含子计划，不能直接引用：<uuid>`）。改 `scripts/seed_local_plan.py`：
+    来源 `AND parent_uuid IS NULL` + 克隆 `parent_uuid=None`（旧脚本把来源的子计划父子关系一起复制 → 17:46 种的 9 条
+    全部挂在采购办 `TEST-2026-HLB-002` 下）；改 `pages/procurement_apply.py::selectable_plan_groups`：读页面 row 的
+    `childCount`，`childCount>0` 的父计划不算 `eligible`。18:08 重种 6 条为正常一级服务类计划。
+  - **S10 补交闸门**（`290b7795`/`d9074911`）：全新链路不点「提醒补交」→ 材料已结清、无影响；S10 90.5～91.1s 通过。
+  - **审批工作台待办 NGR 默认筛选 / 跨平台角色解析**（`df32f3b0`/`59fe2b7`/`3ffa873`/`9a2dc05`）：BT14/BT6/BT13
+    的 `BUSINESS_KEY_` 无平台段，SQL 按当前筛选值（NGR）兜底 → 默认 NGR 下待办可见，**无需改** `approval_workbench.py`；
+    实测 S15（BT14）、S19（BT6 三节点）、S20（BT13 六节点，含 libai/fgld/fgyld）全部通过。
+  - **S16 纪检审计改版**（`80e5bbd` 相关审计报告非必须 / `9ceeba7` 单文件展示 / `fca5c16` 需求书 / `58f97bb` 送审报告）：
+    自动化仍走「OnlyOffice 保存→等已保存→提交」，`review.js` 仍按 reportStatus=2 渲染「已保存」→ 无需改；S16 52.8s 通过。
+  - **S05 政采字段 / S01 政采计划**（`M7Y-R01` → `M7Y-R02` 实测）：12-21 本地 2027 计划（`category_code=TEST-2026-YWB-xxx`）
+    让 S01 可能选到**政采=是**的计划（`198 门诊药房自动化发药系统`）。这类计划：① S05「新增子包」弹窗会显示政采字段
+    （评标方式/投标有效期/**货期/工期/服务期必填**），不填保存被拦「请填写货期」；② 分包确认后调研由
+    `HospitalPurchaseGovSurveyHandoffService` 移交**政采平台**，院内 `hp_survey_project` 无记录 → S05 末步找不到单。
+    修：`pages/package_management.py`（`add_subpackage` 在 `#dialogSupplyPeriod` 可见时填 `30日历天`、投标有效期空则 60；
+    `PackageManagementPage.__init__` 先 `close_all_layers` 清残留弹窗，重试不再被模态 iframe 挡住）；
+    `pages/procurement_apply.py`（`eligible` 排除 `gov=是`；`selectable_plan_entries` 带 `gov`）；
+    `flows/s01_apply.py`（`_pick_group` 含非 strict 回退、单条分支 pool 都跳过 `gov=是`；单条分支新增 `--plan-keyword`）。
+  - **M7B 比价同步截断（被控系统/数据缺陷）**：`M7B-R01`（计划 199，`category_code='TEST-2026-YWB-082'` 17 位）到采购中后
+    执行项目停 A4「审批中」：`hospital_purchase_sync_task` 行 `NEGOTIATION / source_purchase_method=7 / target_purchase_type=3`
+    **FAILED**×3 —— `Data truncation: Data too long for column 'category_detail_code'`（`purchase_item.category_detail_code`
+    `varchar(15)` 塞不下 17 位）。方法 1–4 的 sync_scene（BT13/REGISTRATION）不写 `purchase_item`（item_count=0）→ 不受影响；
+    `M7Y-R02` 用 `category_code=NULL` 的种子计划 → 成功（item_count=1）。自动化侧用 `--plan-keyword 种子` 重跑
+    `M7B-R02` 验证流程；需厂商放宽 `purchase_item.category_detail_code` 或修正 2027 测试计划 `category_code ≤ 15`。
+  - **S11 首次偶发超时**：`M2-R01` 首次点保存规划 30s 无提示（`保存线下论证规划后弹窗未关闭：无提示信息`），重试 5.1s 成功；
+    `M1-R01` 首次即成功（5.0s）。`extract.html` 与后端保存规划 12-15 以来无 diff → 暂列待观察，未改代码。
+  - **后置/无关变更（不进 S01–S20）**：`085797fc` BT29 委托采购「采购文件与公告」审批（委托协议后/推荐供应商前，采购中之后）；
+    `3ffa873` BT28 政采回传；`f7160aa`/`c4ee53d8` BT1 首审；`b3947d6a` 监督员最晚分配节点闸门（比选设置开标议程/竞争·唯一谈判
+    发布谈判公告/议比价编辑邀请函；S04 已提前分配）；预算子计划管理页、归档/预览、议比价按钮等。
+    本地 12-21 新 Liquibase 2 个 changeset **未执行**（`entrusted_file_return` 表缺，只影响采购中后 BT29）。
+- 验证（**全部本地，未触碰线上**）：
+  - **方式 2**：`M2-R01` S01→S11 通过（S11 首次超时重试过）；S13 首次超时（本地 FM 下载挂起）→ 重建 FM 后
+    `--from S13` 续跑 `M2-R01-RESUME` 全链成功：S13 87s、S15 30.8s、S16 52.8s、S18 41.6s、S19 55.7s、S20 120.4s →
+    `HW-YWB-CG20260252` `status=9`、`EP-20261254` A6、审计 `935259cc…` `audit_status=2`/`workflow_mode=3`
+    （过程材料含 `说明.txt`×2、`…线下论证参加人员名单.csv`，默认 filemanager 配置，无临时放行）。
+  - **六方式全新单回归**（默认 filemanager 配置，无需临时放行）：见下表。
+  - 单测 60 passed；`env_check` PASS 44。
+
+### 六方式回归（2026-12-21，本地）
+
+| 方式 | runId | 申请单 | 执行项目 | 结果 |
+|---|---|---|---|---|
+| 1 委托采购 | `UI自动化-20261221-M1-R01` | HW-YWB-CG20270003 | EP-20261255 A6 | success / 采购中 |
+| 2 比选采购 | `UI自动化-20261221-M2-R02` | HW-YWB-CG20270004 | EP-20261256 A6 | success / 采购中 |
+| 3 竞争谈判采购 | `UI自动化-20261221-M3-R01` | HW-YWB-CG20270005 | EP-20261257 A6 | success / 采购中 |
+| 4 唯一来源谈判采购 | `UI自动化-20261221-M4-R01` | HW-YWB-CG20270006 | EP-20261258 A6 | success / 采购中 |
+| 7 院内议价 | `UI自动化-20261221-M7Y-R02` | HW-YWB-CG20260253 | EP-20261259 A7 | success / 采购中（首次 `M7Y-R01` 选中政采=是计划 198 → S05 货期/政采移交问题，已修后重跑） |
+| 7 院内比价 | `UI自动化-20261221-M7B-R02` | HW-YWB-CG20260254 | EP-20261261 A7 | success / 采购中（首次 `M7B-R01` 选中 `category_code` 17 位的 2027 计划 199 → 比价同步写 `purchase_item` 截断，被控系统缺陷；改用种子计划 `--plan-keyword 种子` 重跑） |
+
+报告目录：`automation_py/reports/UI自动化-20261221-M*-R0*/`。
 
 

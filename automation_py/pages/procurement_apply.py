@@ -46,8 +46,11 @@ class ProcurementApplyPage:
         eligible 来自同一张表的缓存数据（已生效/审批通过/未引用/未过期），单条发起时优先选它，
         避免“打开编辑弹窗→保存被后端拒→换下一个”的无谓循环。
         """
+        rows_info = [row for group in self.selectable_plan_groups() for row in group]
         eligibility = {str(row.get("uuid") or ""): bool(row.get("eligible"))
-                       for group in self.selectable_plan_groups() for row in group}
+                       for row in rows_info}
+        gov_by_uuid = {str(row.get("uuid") or ""): str(row.get("gov") or "")
+                       for row in rows_info}
         entries = []
         buttons = self._selectable_buttons()
         for index in range(buttons.count()):
@@ -59,7 +62,8 @@ class ProcurementApplyPage:
             except Exception:  # noqa: BLE001
                 text, uuid = "", ""
             entries.append({"index": index, "text": text, "uuid": uuid,
-                            "eligible": eligibility.get(uuid, True)})
+                            "eligible": eligibility.get(uuid, True),
+                            "gov": gov_by_uuid.get(uuid, "")})
         return entries
 
     def selectable_plan_text(self, index: int = 0) -> str:
@@ -106,9 +110,11 @@ class ProcurementApplyPage:
         """按“项目类型 + 是否政府采购 + 是否预留中小企业份额”分组可勾选的预算计划。
 
         每行附带后端判定要用的字段（来自页面自己的表格数据，不额外调接口）：
-        `status / quoted / approval_status / valid_from / valid_end / not_started / expired / eligible`。
+        `status / quoted / approval_status / valid_from / valid_end / not_started / expired / child_count / eligible`。
         页面只看“是否过期”，不看“是否已生效/审批是否通过”，这两种计划照样能勾选，
         但后端 `quoteLocked` 会拒（2026-12-08 线上实测 GP2026-086~090 未生效、`7b4be212` 审批未通过）。
+        2026-12-20 起预算计划支持二级子计划：有子计划的父计划后端会拒
+        （「该计划已包含子计划，不能直接引用」），`childCount > 0` 的行同样不构成 eligible。
         """
         rows = self.frame.evaluate(
             """() => {
@@ -141,6 +147,7 @@ class ProcurementApplyPage:
                             approval_status: String(raw.approvalStatus == null ? '' : raw.approvalStatus),
                             valid_start: String(raw.validityStartDate == null ? '' : raw.validityStartDate),
                             valid_end: String(raw.validityEndDate == null ? '' : raw.validityEndDate),
+                            child_count: Number(raw.childCount == null ? (raw.child_count == null ? 0 : raw.child_count) : raw.childCount),
                             validity: cell('validity'),
                             text: (tr.innerText || '').replace(/\\s+/g, ' ').trim()
                         });
@@ -166,11 +173,21 @@ class ProcurementApplyPage:
             row["valid_from"] = start
             row["not_started"] = bool(start) and start > today
             row["expired"] = bool(end) and end < today
+            try:
+                child_count = int(row.get("child_count") or 0)
+            except (TypeError, ValueError):
+                child_count = 0
+            row["child_count"] = child_count
             row["eligible"] = (
                 (not status or status in ("未执行", "储备中"))
                 and not quoted
                 and (not approval or approval == "APPROVED")
                 and not row["not_started"] and not row["expired"]
+                and not child_count
+                # 2026-12-21：选中「政府采购=是」的预算计划，分包确认后调研会由
+                # HospitalPurchaseGovSurveyHandoffService 移交给政采平台（政采市场调研管理），
+                # 院内「调研项目管理」查无此单 → S06 起会断链；v2 主链只走非政采计划，故不选。
+                and str(row.get("gov") or "") != "是"
             )
         groups: dict[tuple, list[dict]] = {}
         for row in rows:

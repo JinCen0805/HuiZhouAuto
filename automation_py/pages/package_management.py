@@ -13,6 +13,9 @@ class PackageManagementPage:
     def __init__(self, session):
         self.session = session
         self.page = session.page
+        # 上次尝试失败时可能残留分包编辑弹窗（模态 iframe 会挡住列表【搜索】按钮）：
+        # 重试/续跑前先清层，避免 S05 第二次尝试卡在 #packageSearchBtn 点击超时（M7Y-R01 实测）。
+        browser_helpers.close_all_layers(self.page)
         self.frame = session.open_module(MODULE_URL, "分包管理", MENU_ID)
         wait_table_rows(self.frame)
 
@@ -40,6 +43,15 @@ class PackageManagementPage:
             raise LookupError("新增子包弹窗中没有可选择的预算计划")
         checkboxes.first.check(force=True)
         editor_frame.wait_for_timeout(300)
+        # 2026-12-21：所选预算计划涉及政府采购（gov=是）时，弹窗会显示政采字段
+        # （评标方式 / 投标有效期 / 货期·工期·服务期），其中货期必填；不全填保存会被拦
+        # 「请填写货期」，子包不落库、45s 等不到子包名（M7Y-R01 选中 2027 政采计划 198 实测）。
+        supply = editor_frame.locator("#dialogSupplyPeriod")
+        if supply.count() > 0 and supply.is_visible():
+            validity = editor_frame.locator("#dialogValidityOfBid")
+            if validity.count() > 0 and not (validity.input_value() or "").strip():
+                validity.fill("60")
+            supply.fill("30日历天")
         editor_frame.locator(".layui-layer-btn a", has_text="保存").last.click()
         editor_frame.wait_for_timeout(2500)
 
