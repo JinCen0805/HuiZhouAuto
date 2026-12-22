@@ -12,6 +12,8 @@
   紧急短链(<3万) 在「采购办主任审批」节点（有通过/驳回）；普通/紧急≥3万 在末节点
   「采购办主任指定采购办干事」（assign_only：没有通过/驳回，只有选人 + 提交）；
 - BT13 待办行没有申请单号列，因此用“拦截待办列表响应 → 按 taskId 找 records 下标 = 行 data-index”定位。
+- 弹层有 0.3s 缩放入场动画，动画期间按坐标点击会偏到相邻控件：open_dialog 返回前等 iframe 盒子稳定
+  （wait_open_animation_done），_choose_pass 未选中时重新定位再点。
 """
 from __future__ import annotations
 
@@ -80,7 +82,37 @@ class ApprovalWorkbenchPage:
         self.page.locator(DIALOG_SELECTOR).wait_for(state="visible", timeout=READY_TIMEOUT_MS)
         dialog = browser_helpers.get_frame(self.page, DIALOG_URL_PATTERN)
         dialog.locator("#formTable").wait_for(state="visible", timeout=READY_TIMEOUT_MS)
+        self.wait_open_animation_done(dialog)
         return dialog
+
+    @staticmethod
+    def wait_open_animation_done(dialog, timeout_ms: int = 3000,
+                                 interval_ms: int = 120) -> bool:
+        """等 Layui 弹层入场动画结束：弹层 iframe 在顶层的盒子连续两次（间隔 interval_ms）一致。
+
+        layer.open 默认 anim=0（layer-bounceIn，0.3s，scale 0.5→1）。动画期间 iframe 内元素的相对
+        坐标不变，Playwright 的 stable 检查感知不到父文档的 scale，按坐标点击会随动画推进偏到相邻控件
+        （2026-12-22 线上把「通过」点成了「退回上一节点」，勾选 5s 未生效；本地静态资源 no-cache
+        让 iframe 加载稳定落在动画末尾，所以本地从未复现，线上 max-age 缓存命中时 iframe 在动画
+        中段就可见）。拿不到盒子或超时都不阻断流程，返回 False 交给后续步骤按原逻辑处理。
+        """
+        try:
+            element = dialog.frame_element()
+        except Exception:  # noqa: BLE001 - frame 已销毁等情况交给后续步骤报错
+            return False
+        deadline = time.time() + timeout_ms / 1000
+        last: tuple | None = None
+        while time.time() < deadline:
+            try:
+                box = element.bounding_box()
+            except Exception:  # noqa: BLE001 - 动画/布局切换瞬间读不到按未稳定处理
+                box = None
+            current = tuple(round(v) for v in box.values()) if box else None
+            if current is not None and current == last:
+                return True
+            last = current
+            dialog.page.wait_for_timeout(interval_ms)
+        return False
 
     @staticmethod
     def _select_layui_option(frame, select_selector: str, value: str, timeout_ms: int = 15000) -> None:
@@ -108,15 +140,27 @@ class ApprovalWorkbenchPage:
 
     @staticmethod
     def _choose_pass(dialog) -> None:
-        """勾“通过”：原生 radio 被 Layui 隐藏，点渲染节点后校验已选中。"""
+        """勾“通过”：原生 radio 被 Layui 隐藏，点渲染节点后校验已选中。
+
+        点偏到相邻的「退回上一节点/驳回发起人」只是前端状态、未提交无副作用，再点「通过」即可
+        切回；因此未选中时重新定位再点，最多 3 次（弹层入场动画期间的坐标竞态见
+        wait_open_animation_done，这里是兜底）。
+        """
         radio = 'input[name="auditResult"][value="1"]'
         choice = dialog.locator(f"{radio} + .layui-form-radio")
         choice.first.wait_for(state="visible", timeout=15000)
-        choice.first.click()
-        dialog.wait_for_function(
-            "(s) => { const el = document.querySelector(s); return !!el && el.checked; }",
-            arg=radio, timeout=5000,
-        )
+        checked = "(s) => { const el = document.querySelector(s); return !!el && el.checked; }"
+        last_error: Exception | None = None
+        for attempt in range(1, 4):
+            choice.first.click()
+            try:
+                dialog.wait_for_function(checked, arg=radio, timeout=1500)
+                return
+            except Exception as exc:  # noqa: BLE001 - 未选中：重新定位再点
+                last_error = exc
+                if attempt < 3:
+                    print(f"[审批] 勾选「通过」未生效，重试（第 {attempt} 次）")
+        raise AssertionError(f"审批弹窗勾选「通过」3 次均未生效：{last_error}") from last_error
 
     @staticmethod
     def _fill_comment(dialog, comment: str) -> None:

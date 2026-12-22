@@ -982,4 +982,32 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
   采购执行接口 200（项目 132、经办人候选 18）；每条 3 个计划，服务类非政采同一页最多 10 个，
   已生效最大兼容组 55，足够。2 个计划未到有效期，不在本次所需范围内。
 
+## 2026-12-22 审批弹窗勾「通过」的点击竞态（线上 S19/S20 偶发失败）
+
+- 现象：线上 `.env.prod` 全链 S19/S20 偶发 `Frame.wait_for_function: Timeout 5000ms exceeded`
+  （`_choose_pass` 勾「通过」后 5s 未 checked）。当天 4 次运行：CG20260035 的 S19/S20 首次各失败一次、重试通过；
+  CG20260037（比选）、CG20260038（竞争谈判）在 BT13「采购办主任审批」两次重试均失败；CG20260036（委托）一次通过。
+  **与采购方式无关**：BT13 BPMN 只按普通/紧急与预算分流；两条卡住待办的任务详情
+  `hasPassRejectPermission=true / userSelectionType=NONE / auditResult 1通过|0驳回` 与通过时一致；
+  12-21 本地 M2/M3、12-15 线上方式 2 均通过。这个错误在审批弹窗里 12-22 首次出现。
+- 根因（线上只读复现）：Layui 弹层 `layer.open` 默认 anim=0（`layer-bounceIn` 0.3s，scale 0.5→1）。
+  动画期间 iframe 内元素的相对坐标不变，Playwright 的 stable 检查感知不到父文档的 scale，
+  按坐标点击会随动画推进偏到相邻控件——点偏后选中的是「退回上一节点」，`input[value=1].checked` 始终为 false。
+  本地从未复现的原因：本地 nginx 静态资源 `no-cache`（`DEV_STATIC_CACHE_POLICY`，镜像构建才回置 `max-age=3600`），
+  弹窗 iframe 加载稳定 228～246ms，radio 可见时动画已到 ≥98%（剩余位移 ≤5px）；线上缓存命中时 iframe 50～100ms
+  就起来，radio 落在动画 30%～65%（剩余位移 60～124px），机器一忙（17 个 context）点击派发晚 30～80ms 就偏。
+  另：本地 openresty 的 `toCompletePage.js`（57,702B）与线上（65,340B，12-20 知签版）不是同一构建。
+- 改动（`pages/approval_workbench.py`）：
+  - `open_dialog` 返回前新增 `wait_open_animation_done`：弹层 iframe 在顶层的盒子连续两次（间隔 120ms）一致才返回；
+    拿不到盒子或超时（3s）不阻断，返回 False。线上实测多等 262～390ms，点击时盒子恒为最终尺寸。
+  - `_choose_pass` 改为最多 3 次：点后 1.5s 未 checked 则重新定位再点（点偏到相邻 radio 只是前端状态，
+    再点「通过」即切回；线上真实 radio 组验证 3/3 切回），3 次均失败抛 `AssertionError`。
+- 顺手修：`tests/flows/test_p2_requirement_audit.py`、`test_p3_procurement.py` 的 `s16_audit(...)` 补
+  `reviewer_session=flow_sessions.get("auditorReviewer")`（12-08 三段式后这两个可选用例没更新，
+  跑到 S16 必报「没有配置 auditorReviewer 账号」）。
+- 验证：生产 `env_check` PASS 29 / WARN 0 / FAIL 0；`pytest -q tests/unit` 71 passed（新增
+  `test_approval_dialog_settle.py` 7 条）；全量 `pytest -q` 106 passed / 3 skipped；本地 p3 全链（方式 2，含 MQ 桥接）
+  1 passed，S20 BT13 六节点通过到采购中；线上只读复现（提交置空）：修复后 6/6 勾选一次生效，两条待办仍为待办、
+  `signStatus.signed=false`。
+- 待观察（未改）：`confirm_or_msg` 对确认框按钮的坐标点击同样发生在弹层动画期间，理论上有同类风险，未观测到失败。
 
