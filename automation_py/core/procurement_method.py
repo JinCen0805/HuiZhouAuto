@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from core.config import PACKAGE_ROOT
+from core.upload_names import UNIQUENESS_MINUTES_NAME, named_copy
 
 SELF_METHODS = {
     "1": {"name": "委托采购", "needs_bid_evaluation_form": False,
@@ -115,7 +115,7 @@ def resolve(record: dict, ctx: dict | None = None) -> MethodSelection:
     if table[method].get("needs_uniqueness_attachment"):
         uniqueness = (ctx.get("uniqueness_attachment")
                       or os.environ.get("HP_UNIQUENESS_ATTACHMENT")
-                      or str(PACKAGE_ROOT / "fixtures" / "files" / "wjc测试文件.pdf"))
+                      or str(named_copy(UNIQUENESS_MINUTES_NAME)))
 
     bid_form = str(ctx.get("bid_evaluation_form")
                    or os.environ.get("HP_BID_EVALUATION_FORM")

@@ -4,7 +4,9 @@
 > **当前状态：WP0~WP9 全部完成；S01~S20 全部改为 UI 操作（S15/S16 依赖 OnlyOffice，v2 分支）。
 > 2026-12-21 被控系统同步后：本地重新验证，S01~S20 全链跑通（方式 2 + 六方式回归，见文末「2026-12-21」一节）；
 > S13 的 txt/csv 白名单缺陷已由 `f3cfde3` 根治（`upload.types` 放行 `txt,csv,html`；本地 local-stack 不自动
-> 构建 filemanagerservice，需按该节命令重建后生效）。**
+> 构建 filemanagerservice，需按该节命令重建后生效）。
+> 上传展示名：S08=`企业名称`+`调研响应测试文件.pdf`，S13=`线下论证测试报告.pdf`，
+> S19 方式 4=`唯一性论证测试会议纪要.pdf`（内容仍是 `wjc测试文件.pdf`）。**
 
 ## 总览
 
@@ -950,5 +952,18 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
 | 7 院内比价 | `UI自动化-20261221-M7B-R02` | HW-YWB-CG20260254 | EP-20261261 A7 | success / 采购中（首次 `M7B-R01` 选中 `category_code` 17 位的 2027 计划 199 → 比价同步写 `purchase_item` 截断，被控系统缺陷；改用种子计划 `--plan-keyword 种子` 重跑） |
 
 报告目录：`automation_py/reports/UI自动化-20261221-M*-R0*/`。
+
+## 2026-12-21 上传文件展示名
+
+- S08 / S13 / S19 不再把 `wjc测试文件.pdf` 的原名传进被控系统。`core/upload_names.py`
+  上传前复制到 `fixtures/files/named/`（gitignore）：
+  - S08：`{企业名称}调研响应测试文件.pdf`。企业名称取供应商登录后顶栏
+    `#system_username` 的 `title`（`legalName`）；取不到才用登录账号。
+  - S13：`线下论证测试报告.pdf`。
+  - S19 方式 4：`唯一性论证测试会议纪要.pdf`。页面 `ensureUniquenessMinutesName`
+    会把不含「唯一性论证会议纪要」的名字改成 `唯一性论证会议纪要_原名`，规定名已含该关键字，不再被改写。
+  - `ctx["uniqueness_attachment"]` / `HP_UNIQUENESS_ATTACHMENT` 仍用调用方指定的文件和原名。
+- 列表等待改为同时匹配「已上传」和规定文件名（S08 `#replyFileList`、S13 `#resultFileList`、
+  S19 `#attachmentRows`）。
 
 

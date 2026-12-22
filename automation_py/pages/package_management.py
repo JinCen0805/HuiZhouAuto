@@ -37,6 +37,7 @@ class PackageManagementPage:
         add_button.click()
         editor_frame.locator("#dialogPackageName").wait_for(state="visible", timeout=10000)
         editor_frame.fill("#dialogPackageName", subpackage_name)
+        editor_frame.locator("#dialogPackageReason").fill("分包说明输入测试")
         # 勾选第一个未分配的预算计划
         checkboxes = editor_frame.locator(".package-item-select:not([disabled])")
         if checkboxes.count() == 0:

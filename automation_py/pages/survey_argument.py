@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 
 from core import browser as browser_helpers
 from pages.common import click_row_event, find_row_by_text, wait_table_rows
@@ -148,11 +149,14 @@ class SurveyArgumentPage:
         file_input = frame.locator("#resultFileSelect input[type='file']")
         file_input.wait_for(state="attached", timeout=20000)
         file_input.set_input_files(pdf_path)
+        uploaded_name = Path(pdf_path).name
         frame.wait_for_function(
-            """() => {
+            """(name) => {
                 const list = document.querySelector('#resultFileList');
-                return !!list && /已上传/.test(list.innerText || '');
+                const text = list ? (list.innerText || '') : '';
+                return /已上传/.test(text) && text.indexOf(name) >= 0;
             }""",
+            arg=uploaded_name,
             timeout=60000,
         )
 

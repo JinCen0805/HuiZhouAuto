@@ -10,6 +10,8 @@ automation_py/allure_results/
 automation_py/.venv/
 automation_py/fixtures/accounts.local.json
 automation_py/fixtures/accounts.dev1.json
+automation_py/fixtures/accounts.prod.json
+automation_py/fixtures/files/named/
 *.pyc
 
 # 运行产物

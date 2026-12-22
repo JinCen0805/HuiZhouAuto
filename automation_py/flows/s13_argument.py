@@ -11,11 +11,10 @@ import time
 from datetime import datetime
 
 from core.assert_helper import assert_true
-from core.config import PACKAGE_ROOT
+from core.upload_names import ARGUMENT_REPORT_NAME, SOURCE_PDF, named_copy
 from flows import ui_state
 from pages.survey_argument import SurveyArgumentPage
 
-RESULT_FILE = PACKAGE_ROOT / "fixtures" / "files" / "wjc测试文件.pdf"
 # 线下人员名单：姓名/部门/电话都必填；第 1 人标记组长
 ROSTER = [
     ("张全科", "医务部", "13800138001"),
@@ -40,7 +39,8 @@ def _wait_argument_start(ctx: dict, timeout_s: int = 420) -> None:
 
 def s13_argument(session, ctx: dict) -> dict:
     """录线下名单（含组长）→ 等论证开始 → 上传论证报告 → 提交并完成论证。"""
-    assert_true(RESULT_FILE.exists(), f"论证报告文件不存在：{RESULT_FILE}")
+    assert_true(SOURCE_PDF.exists(), f"论证报告文件不存在：{SOURCE_PDF}")
+    result_file = named_copy(ARGUMENT_REPORT_NAME)
     from core import browser as browser_helpers
 
     name = ctx["project_name"]
@@ -76,7 +76,7 @@ def s13_argument(session, ctx: dict) -> dict:
     if page.has_action(name, "完善线下论证"):
         frame = page.open_offline_info(name)
         page.wait_upload_ready(frame, timeout_s=90)
-        page.upload_offline_result(frame, str(RESULT_FILE))
+        page.upload_offline_result(frame, str(result_file))
         message = page.submit_offline_result(frame)
         print(f"[S13] 线下论证结果已提交：{message}")
     elif page.has_action(name, "查看线下论证信息"):

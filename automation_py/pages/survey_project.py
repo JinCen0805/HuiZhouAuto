@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from core import browser as browser_helpers
 from pages.common import click_row_event, find_row_by_text, wait_table_rows
@@ -238,6 +239,21 @@ class SurveyProjectPage:
         frame.locator("#replyFileSelect").wait_for(state="visible", timeout=15000)
         return frame
 
+    def supplier_display_name(self) -> str:
+        """顶栏企业名称（供应商角色 #system_username 的 title=legalName）。
+
+        登录账号只是账号名。取不到企业名称时退回账号，避免文件名缺前缀。
+        """
+        node = self.page.locator("#system_username")
+        if node.count() > 0:
+            title = (node.first.get_attribute("title") or "").strip()
+            if title:
+                return title
+            text = (node.first.inner_text() or "").strip().rstrip(".")
+            if text:
+                return text
+        return self.session.username
+
     def fill_supplier_reply(self, reply_frame, pdf_path: str,
                             tech_items: list[tuple[str, str, str]] | None = None) -> None:
         """上传响应文件（等待“已上传”）+ 填技术参数 + 特殊说明。"""
@@ -249,11 +265,14 @@ class SurveyProjectPage:
         upload_btn = reply_frame.locator("#replyFileUploadBtn")
         if upload_btn.count() > 0 and upload_btn.is_visible():
             upload_btn.click()
+        uploaded_name = Path(pdf_path).name
         reply_frame.wait_for_function(
-            """() => {
+            """(name) => {
                 const list = document.querySelector('#replyFileList');
-                return !!list && /已上传/.test(list.innerText || '');
+                const text = list ? (list.innerText || '') : '';
+                return /已上传/.test(text) && text.indexOf(name) >= 0;
             }""",
+            arg=uploaded_name,
             timeout=60000,
         )
 

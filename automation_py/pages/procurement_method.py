@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from core import browser as browser_helpers
 from pages.common import READY_TIMEOUT_MS, confirm_or_msg, js_click
@@ -126,7 +127,9 @@ class ProcurementMethodPage:
             editor.locator("#addMethodAttachmentBtn").wait_for(state="visible", timeout=10000)
             editor.locator("#methodAttachmentUploader #methodAttachmentFilePicker input[type=file]") \
                 .set_input_files(attachment_path)
-            editor.locator("#attachmentRows", has_text="唯一性论证会议纪要").wait_for(
+            # 页面会把不含关键字的文件名改成「唯一性论证会议纪要_原名」；
+            # 规定名本身已含该关键字，列表应出现原文件名。
+            editor.locator("#attachmentRows", has_text=Path(attachment_path).name).wait_for(
                 timeout=60000)
 
         editor.locator('#methodForm textarea[idName="procurementBasis"]').fill(basis)
