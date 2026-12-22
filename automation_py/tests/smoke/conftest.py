@@ -4,16 +4,18 @@ from __future__ import annotations
 import pytest
 
 from core import browser as browser_helpers
-from core.config import Config
+from core.env_profile import accounts as _env_accounts
 from core.session import BrowserSession
 
-# 角色 → (账号, 平台, 角色关键字)
+# 冒烟只登录这 5 个角色。账号跟全链同一来源（账号文件 / HP_ACCOUNT_*），
+# 不写死本地测试号，否则生产环境会去找不存在的 HP_PASSWORD_CBBM1。
+_FLOW = _env_accounts()
 ROLE_SPECS = {
-    "applicant": ("cbbm1", "采购交易系统", "承办部门经办"),
-    "director": ("zhaoliu", "采购交易系统", "承办部门主任"),
-    "supervisor": ("jjzr", "纪检监察平台", "纪检监察主任"),
-    "auditor": ("sjyj", "纪检监察平台", "审计员"),
-    "supplier": ("ybjcsgys1", "采购交易系统", "供应商"),
+    "applicant": _FLOW["applicant"],
+    "director": _FLOW["director"],
+    "supervisor": _FLOW["supervisor"],
+    "auditor": _FLOW["auditor"],
+    "supplier": _FLOW["supplier1"],
 }
 
 

@@ -971,5 +971,7 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
 - `env_check.py` 的采购执行业务接口、预算计划接口不再写死 `cbbm1`。
   生产 `.env.prod` 的承办干事是 `wuchao`，写死账号会去找不存在的 `HP_PASSWORD_CBBM1`。
   现与账号登录段一样，取 `accounts()` 里的 `applicant`。
+- `tests/smoke/conftest.py` 的 5 个冒烟角色同样不再写死本地账号，改取
+  `applicant/director/supervisor/auditor/supplier1`。生产 `pytest tests/smoke` 25 passed。
 
 
