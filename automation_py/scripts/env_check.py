@@ -201,14 +201,23 @@ def check_pe_health() -> str:
     return f"HTTP {resp.status_code} status={status}" if status else f"HTTP {resp.status_code}"
 
 
+def _applicant() -> tuple[str, str, str]:
+    """承办干事账号：跟全链、账号自检同一来源，不写死 cbbm1。"""
+    spec = _FLOW.get("applicant")
+    if not spec:
+        raise RuntimeError("账号配置缺少承办干事（applicant）")
+    return spec
+
+
 def check_pe_api() -> str:
     """采购执行业务接口：必须用登录态探测。
 
     线上网关对未登录的业务请求统一回 404（全站 error_page 把鉴权拒绝改写成 404，
     响应体为空），匿名探测无法区分“路由缺失”和“未登录”，之前的匿名 GET 属误报。
-    S20 采购执行申请依赖这两个只读接口，用 cbbm1 登录态验证。
+    S20 采购执行申请依赖这两个只读接口，用当前环境的承办干事登录态验证。
     """
-    session = get_session("cbbm1", "采购交易系统", "承办部门经办")
+    username, platform, role_keyword = _applicant()
+    session = get_session(username, platform, role_keyword)
     details = []
     for path in ("/purchase/purchaseProject/getPage?current=1&size=1",
                  "/purchase/purchaseProject/purchaseContactList"):
@@ -264,9 +273,9 @@ def check_jjjc_auth() -> str:
 
 
 def check_reserve_api() -> str:
-    password = CFG.password("cbbm1")
-    session = login_http("cbbm1", password, "采购交易系统", CFG.base_url,
-                         role_keyword="承办部门经办")
+    username, platform, role_keyword = _applicant()
+    session = login_http(username, CFG.password(username), platform, CFG.base_url,
+                         role_keyword=role_keyword)
     resp = session.get("/hospital-procurement/api/plan-management/reserve-library/years",
                        headers={"Accept": "application/json"})
     if resp.status_code != 200:
@@ -329,7 +338,7 @@ def run_online_checks() -> int:
     run("采购执行服务健康", check_pe_health,
         hint="PE 未启动或网关缺 /ProcurementExecution/ 路由（线上 PE 在 172.16.29.216:8083）")
     run("采购执行业务接口", check_pe_api,
-        hint="cbbm1 登录态访问 PE 失败：S20 采购执行申请依赖 getPage / purchaseContactList")
+        hint="承办干事登录态访问 PE 失败：S20 采购执行申请依赖 getPage / purchaseContactList")
     onlyoffice_url = CFG.env("HP_ONLYOFFICE_HEALTH_URL", "http://172.16.29.214:8099/healthcheck")
     run("OnlyOffice 健康检查", lambda: http_ok(onlyoffice_url), required=False,
         hint="确认线上 OnlyOffice 地址可从自动化机器访问")
@@ -422,7 +431,7 @@ def main() -> int:
     run("纪检接口鉴权(Redis 对齐)", check_jjjc_auth,
         hint="同步 jjzr 登录 key 到 Redis DB7，或把 discipline 的 SPRING_REDIS_DATABASE 改为 9")
     run("预算计划接口", check_reserve_api,
-        hint="确认网关路由与 cbbm1 账号权限")
+        hint="确认网关路由与承办干事账号权限")
 
     print("\n[D] 素材与运行目录")
     run("附件素材", check_fixtures, hint="把 wjc测试文件.pdf/.docx 放入 fixtures/files/")

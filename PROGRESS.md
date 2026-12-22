@@ -966,4 +966,10 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
 - 列表等待改为同时匹配「已上传」和规定文件名（S08 `#replyFileList`、S13 `#resultFileList`、
   S19 `#attachmentRows`）。
 
+## 2026-12-22 线上自检账号
+
+- `env_check.py` 的采购执行业务接口、预算计划接口不再写死 `cbbm1`。
+  生产 `.env.prod` 的承办干事是 `wuchao`，写死账号会去找不存在的 `HP_PASSWORD_CBBM1`。
+  现与账号登录段一样，取 `accounts()` 里的 `applicant`。
+
 
