@@ -965,6 +965,8 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
   - `ctx["uniqueness_attachment"]` / `HP_UNIQUENESS_ATTACHMENT` 仍用调用方指定的文件和原名。
 - 列表等待改为同时匹配「已上传」和规定文件名（S08 `#replyFileList`、S13 `#resultFileList`、
   S19 `#attachmentRows`）。
+- 新增子包 `#dialogPackageReason` 填写「分包说明输入测试」，写入 `subpackageDescription`。
+  提交 `99bc414`。
 
 ## 2026-12-22 线上自检账号
 
@@ -973,5 +975,11 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
   现与账号登录段一样，取 `accounts()` 里的 `applicant`。
 - `tests/smoke/conftest.py` 的 5 个冒烟角色同样不再写死本地账号，改取
   `applicant/director/supervisor/auditor/supplier1`。生产 `pytest tests/smoke` 25 passed。
+- `probe_online_precheck.py`、`verify_online_result.py` 不再写死 `cbbm1`/`sjyj`，
+  分别取配置里的 `applicant`、`auditor`。预检打印「未生效计划」时的 `⚠` 在
+  PowerShell 5.1 GBK 控制台会 `UnicodeEncodeError`，已改成「注意」并让脚本输出用 UTF-8。
+- 生产只读预检（`.env.prod`，承办干事 `wuchao`）：项目名「医院临床路径规范化管理咨询服务采购项目」空闲；
+  采购执行接口 200（项目 132、经办人候选 18）；每条 3 个计划，服务类非政采同一页最多 10 个，
+  已生效最大兼容组 55，足够。2 个计划未到有效期，不在本次所需范围内。
 
 

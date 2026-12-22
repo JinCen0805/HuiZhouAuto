@@ -36,7 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="采购前置全链编排")
     parser.add_argument("--run-id", default="", help="运行标记；默认 UI自动化-时间戳")
     parser.add_argument("--project-name", default="", help="采购项目名称；默认 runId-全链")
-    parser.add_argument("--applicant", default="", help="承办干事登录账号；默认 cbbm1")
+    parser.add_argument("--applicant", default="", help="承办干事登录账号；默认取账号配置")
     parser.add_argument("--handler", default="", help="采购执行经办人姓名或账号；默认 采购办经办人")
     parser.add_argument("--from", dest="start_from", default="S01",
                         help="起始步骤（S01/S04/.../S20）")

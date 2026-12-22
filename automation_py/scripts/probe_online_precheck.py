@@ -9,7 +9,7 @@
 检查项：
 1. 采购执行服务（PE）鉴权后的关键接口是否可用（env_check 的匿名 GET 404 复核）；
 2. 每个采购申请名字是否已被占用（同名会导致申请单管理无法区分/续跑串单）；
-3. 承办干事 cbbm1 当前可组合发起的预算计划分组及总数，是否够 跑 N 条 × plan-count。
+3. 当前承办干事可组合发起的预算计划分组及总数，是否够 跑 N 条 × plan-count。
 """
 from __future__ import annotations
 
@@ -21,9 +21,14 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 if str(PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(PACKAGE_ROOT))
 
+for stream in (sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+
 from api.hp_api import find_request_by_name, get_purchase_request_page, get_user_info  # noqa: E402
 from core import browser as browser_helpers  # noqa: E402
 from core.config import Config  # noqa: E402
+from core.env_profile import accounts as env_accounts  # noqa: E402
 from core.session import BrowserSession, login_http  # noqa: E402
 from pages.procurement_apply import ProcurementApplyPage  # noqa: E402
 
@@ -90,7 +95,7 @@ def check_plans(session, plan_count: int, runs: int) -> None:
     if not_started:
         # 页面只看“是否过期”，不看“是否已生效”：勾选未生效计划后保存草稿会被后端拒绝
         usable_best = max(usable_groups.values()) if usable_groups else 0
-        print(f"    ⚠ {not_started} 个计划尚未到有效期起始日（页面可勾选，后端会拒）；"
+        print(f"    注意：{not_started} 个计划尚未到有效期起始日（页面可勾选，后端会拒）；"
               f"已生效的最大兼容组：{usable_best} 个 -> "
               f"{'足够' if usable_best >= plan_count * runs else '不足'}")
 
@@ -103,9 +108,9 @@ def main() -> int:
 
     cfg = Config.load()
     print(f"环境：{cfg.environment} {cfg.base_url}")
-    applicant = "cbbm1"
-    http = login_http(applicant, cfg.password(applicant), "采购交易系统", cfg.base_url,
-                      role_keyword="承办部门经办")
+    applicant, platform, role_keyword = env_accounts()["applicant"]
+    http = login_http(applicant, cfg.password(applicant), platform, cfg.base_url,
+                      role_keyword=role_keyword)
     info = get_user_info(http)
     department_id = info["organizationId"]
     print(f"账号：{applicant} role={http.role} departmentId={department_id}")
@@ -119,8 +124,8 @@ def main() -> int:
     with sync_playwright() as pw:
         browser = browser_helpers.launch(pw, cfg, headless=True)
         try:
-            session = BrowserSession(browser, cfg, applicant, "采购交易系统",
-                                      role_keyword="承办部门经办", use_cache=True)
+            session = BrowserSession(browser, cfg, applicant, platform,
+                                      role_keyword=role_keyword, use_cache=True)
             session.open()
             check_plans(session, args.plan_count, max(1, len(args.name)))
         finally:

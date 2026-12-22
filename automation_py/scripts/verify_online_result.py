@@ -60,10 +60,15 @@ def main() -> int:
 
     cfg = Config.load()
     print(f"环境：{cfg.environment} {cfg.base_url}")
-    applicant = login_http("cbbm1", cfg.password("cbbm1"), "采购交易系统", cfg.base_url,
-                           role_keyword="承办部门经办")
-    auditor = login_http("sjyj", cfg.password("sjyj"), "纪检监察平台", cfg.base_url,
-                         role_keyword="审计员")
+    from core.env_profile import accounts as env_accounts
+
+    roles = env_accounts()
+    applicant_user, applicant_platform, applicant_role = roles["applicant"]
+    auditor_user, auditor_platform, auditor_role = roles["auditor"]
+    applicant = login_http(applicant_user, cfg.password(applicant_user),
+                           applicant_platform, cfg.base_url, role_keyword=applicant_role)
+    auditor = login_http(auditor_user, cfg.password(auditor_user),
+                         auditor_platform, cfg.base_url, role_keyword=auditor_role)
     department_id = get_user_info(applicant)["organizationId"]
     page_records = get_purchase_request_page(applicant, department_id, size=100)
     exec_api = ExecutionApi(applicant)
