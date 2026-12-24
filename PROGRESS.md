@@ -1011,3 +1011,27 @@ S20 约 128～148s）；库内核对 6 条申请单 `status=9 采购中`、执�
   `signStatus.signed=false`。
 - 待观察（未改）：`confirm_or_msg` 对确认框按钮的坐标点击同样发生在弹层动画期间，理论上有同类风险，未观测到失败。
 
+## 2026-12-24 线上登录平台选择页偶发不渲染 → `_ui_login` 超时重试 1 次（线上 `.env.prod` 第 17 个账号整链失败）
+
+- 现象：线上 `.env.prod` 全链登录到第 17 个账号 `cy-byd`（supplier3）时报
+  `Page.wait_for_selector: Timeout 40000ms exceeded`（`.body-con .item`），前 16 个账号全部登录成功。
+  "前一秒还好好的"：当天 15:51 / 16:05 两次运行同一账号同一流程正常。
+- 根因（线上只读排查，未复现）：不是配置/账号问题——HTTP 登录 `cy-byd` 后 `select.do` 0.03s 返回
+  3 个平台（含采购交易系统/供应商）；用同一套 `BrowserSession`（headless）再登录 13s 成功。
+  平台选择页 `.body-con` 是空容器，卡片只由 `selectPlatform.js` 在 `SelectPlatformAction/select.do`
+  成功后渲染，失败只弹 toast。生产 `select.do` 有两条"永远不出卡片"的异常路径，本地源码里的兜底都未部署到生产：
+  ① 请求缺 `userLoginInfo` cookie → `delAllCookie` NPE → Tomcat 直接断连（线上实测无 cookie 请求
+  `Remote end closed connection`）；② `redis[userId]` 登录快照缺失（`loginOut.do` 会 `keys *userId*` 全删）。
+  那次运行里 `cy-byd` 是唯一一个"旧缓存失效 → 回退重新 UI 登录"的账号（`.sessions` 时间戳还原），
+  具体触发了哪条路径事后无法区分——自动化这一步原本没有任何现场。
+- 改动（`core/session.py`）：原 `_ui_login` 主体原样移到 `_ui_login_once`；`_ui_login` 改为
+  单次尝试内任何 Playwright `TimeoutError` 视为瞬态：打印超时定位器、`close()` 收掉本次 context、
+  从登录页整个重来 1 次（`retries=1`，约 15s），仍失败抛最后一次的错。密码错/验证码连错
+  （内部 `max_attempts=4` 后抛 `RuntimeError`）与「平台选择页没有 XX」不重试。
+- 验证：`pytest -q tests/unit` 75 passed（新增 `test_session_login_retry.py` 4 条）；生产真实登录
+  正常路径 `open()` 2.1s；模拟首试超时后真实重试 21.1s 成功（`attempts=2 closed=1`）。
+  改前生产 `env_check` 未跑全量（会把 11 个有效缓存会话顶掉），以定向探测（登录 + `select.do`）代替。
+  全量 `pytest -q` 需本地栈，本次未启动，待下次栈起后回归。
+- 待办：① `_select_platform_role` 超时时截图 + 抓 `select.do` 响应/`layer.msg` 落 `reports/{runId}`
+  （toast 约 3s 自动消失，需在等待期间轮询抓取）；② 提单生产部署 `SelectPlatformAction.select` 的 NPE 修复。
+

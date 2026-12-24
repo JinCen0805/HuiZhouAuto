@@ -214,11 +214,38 @@ class BrowserSession:
     def _landing_path(self) -> Path:
         return self.state_path.with_suffix(".url")
 
-    def _ui_login(self, max_attempts: int = 4) -> None:
-        """纯 UI 登录：登录页填表（验证码走 OCR）→ 选平台/角色 → 落地页。"""
+    def _ui_login(self, max_attempts: int = 4, retries: int = 1) -> None:
+        """纯 UI 登录：登录页填表（验证码走 OCR）→ 选平台/角色 → 落地页。
+
+        单次尝试里任何一步 Playwright 超时都按瞬态处理：关掉本次 context，从登录页
+        整个重来，最多 ``retries`` 次，仍失败抛最后一次的错误。线上偶发的是平台
+        选择页 ``.body-con .item`` 不渲染——卡片完全依赖 ``select.do``，生产上该
+        接口异常时断连/空白而不是报可读错误（2026-12-24 cy-byd 作为第 17 个账号
+        因此卡满 40s、整链失败）。密码错/验证码连错由 ``max_attempts`` 处理后抛
+        RuntimeError，平台页没有目标平台是账号配置问题，都不在这里重试。
+        """
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+        for attempt in range(retries + 1):
+            try:
+                self._ui_login_once(max_attempts)
+                return
+            except PlaywrightTimeoutError as exc:
+                if attempt >= retries:
+                    raise
+                lines = str(exc).splitlines()
+                detail = next((ln.strip().lstrip("- ").strip() for ln in lines if "waiting for" in ln),
+                              lines[0] if lines else "")
+                print(f"[登录] {self.username} UI 登录超时（{detail}），关闭会话后重试 "
+                      f"{attempt + 1}/{retries}")
+                self.close()
+
+    def _ui_login_once(self, max_attempts: int) -> None:
+        """一次完整的 UI 登录尝试：新建 context → 登录页 → 选平台/角色 → 落地页。"""
         from core import browser as browser_helpers
         from core.captcha import recognize
 
+        self.role = None
         self.context = browser_helpers.new_context(self.browser)
         self.page = self.context.new_page()
         page = self.page
