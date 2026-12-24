@@ -250,18 +250,29 @@ python scripts/verify_online_result.py --code "<申请单号>" --expect-method 1
 > 跑数不产生文档改动：不写 `PROGRESS.md`、不提交。结果以 `automation_py/reports/<runId>/`
 > 下的 `report.json` / `report.html` 和运行输出为准。
 
-默认行为：承办干事 `cbbm1`，采购执行经办人“采购办经办人”，失败重试 1 次。
+默认行为：承办干事 `cbbm1`，采购执行经办人“采购办经办人”，比选采购的评标方式为综合评分法，失败重试 1 次。
 每条全链约 **12 分钟**（纯 UI 需逐个账号走登录页），其中约 **6 分钟是业务等待**
 （调研征集截止约 1 分钟、论证开始时间约 5 分钟、执行项目审批完成同步 1~3 分钟）。
 
-### 常用参数
+### 必填参数
+
+决定这条数据长什么样的参数。不传不会报错，但会回落默认分支（**续跑同样要重复传**，见 §9）：
+
+| 参数 | 作用 | 不传时 |
+|---|---|---|
+| `--project-name` | 采购申请名称，每次必须**未被占用** | 用“运行编号 + 全链”自动生成；跑数时建议显式传有业务含义的名字 |
+| `--purchase-method` | 采购方式：1 委托 / 2 比选 / 3 竞争谈判 / 4 唯一来源 / 7 院内议（比）价 | 回落默认 **2 比选采购** |
+| `--in-hospital-price-type` | 方式 7 的议比价方式：1 院内议价，2 院内比价 | 方式=7 时默认 1（院内议价） |
+| `--uniqueness-attachment` | 方式 4 的唯一性论证会议纪要 PDF | 方式=4 时用内置示例文件；正式测试请传真实纪要 |
+
+### 可用参数
+
+可选，不传按默认值：
 
 | 参数 | 作用 | 默认 |
 |---|---|---|
-| `--project-name` | 采购申请名称（每次必须**未被占用**） | 运行编号 + “全链” |
-| `--purchase-method` | 采购方式：1/2/3/4/7 | 2 比选采购 |
-| `--in-hospital-price-type` | 方式 7 的议比价方式：1 院内议价，2 院内比价 | 1 |
-| `--uniqueness-attachment` | 方式 4 的唯一性论证会议纪要 PDF | 内置示例文件 |
+| `--bid-evaluation-form` | 采购办主任评标方式：0 综合评分法，1 最低评标价法。只有**方式 2 比选**（及政府采购六种方式）会在 BT6 主任节点出现该下拉，其余方式传了也不生效 | 0 综合评分法 |
+| `--purchase-category` | 采购类别：0 政府采购 / 1 自主采购 | 按申请单政采标识自动判断 |
 | `--applicant` | 承办干事账号 | 取账号配置里的 `applicant`（内置 `cbbm1`） |
 | `--handler` | 采购执行经办人姓名或账号 | 采购办经办人 |
 | `--run-id` | 运行编号，同时决定报告目录 | 自动生成 |
@@ -281,8 +292,12 @@ python scripts/verify_online_result.py --code "<申请单号>" --expect-method 1
 # 1 委托采购
 python scripts/run_full_chain.py --purchase-method 1 --project-name "医院院区安保服务外包采购项目"
 
-# 2 比选采购
+# 2 比选采购（主任节点评标方式默认综合评分法）
 python scripts/run_full_chain.py --purchase-method 2 --project-name "医院全院日常保洁及环境消杀服务项目"
+
+# 2 比选采购，评标方式改为最低评标价法
+python scripts/run_full_chain.py --purchase-method 2 --bid-evaluation-form 1 `
+  --project-name "医院医用耗材配送服务采购项目"
 
 # 3 竞争谈判采购
 python scripts/run_full_chain.py --purchase-method 3 --project-name "医院智慧病案管理系统建设项目"
@@ -312,7 +327,7 @@ python scripts/run_full_chain.py --plan-count 3 --purchase-method 2 `
 | 值 | 方式 | 额外参数 |
 |---|---|---|
 | 1 | 委托采购 | 无 |
-| 2 | 比选采购 | 无 |
+| 2 | 比选采购 | 无必填项；主任节点评标方式默认综合评分法，可加 `--bid-evaluation-form 1` 改为最低评标价法 |
 | 3 | 竞争谈判采购 | 无 |
 | 4 | 唯一来源谈判采购 | `--uniqueness-attachment` |
 | 7 | 院内议（比）价采购 | `--in-hospital-price-type 1/2` |
@@ -345,7 +360,7 @@ python scripts/run_full_chain.py --from S19 --request-code FW-YWB-CG20260108 `
 ```
 
 注意事项：
-1. 续跑必须**重复传入采购方式参数**（方式 7 还要带 `--in-hospital-price-type`），否则回落默认比选；
+1. 续跑必须**重复传入采购方式参数**（方式 7 还要带 `--in-hospital-price-type`，方式 4 带 `--uniqueness-attachment`），否则回落默认比选；上次用过 `--bid-evaluation-form 1` 的，续跑也要带上，否则 BT6 主任节点按默认综合评分法办理；
 2. 使用原申请单的 `--project-name` 和 `--request-code`，不要新建同名申请；
 3. `--resume` 不带 `--request-code` 时，按名称前缀 `UI自动化-` 找最新一条申请；
 4. 各步骤内部按页面状态幂等推进，已完成的动作会跳过。
