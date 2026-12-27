@@ -69,6 +69,9 @@ $env:HP_ENV='online'; $env:HP_BASE_URL='http://172.16.29.215'; $env:HP_ALLOW_ONL
 
 ## 6. Git
 
-- 分支：`main` 保持可运行；工作包可用 `wp/<nn>-<name>` 分支，验收后合并。
+- 分支：日常开发在 `v2`；`main` 只做可运行的集成分支，**不直接在 `main` 上提交**，
+  定期从 `v2` fast-forward 合回（`v2` 先按 3.5 验证过）：
+  `git checkout main && git merge --ff-only v2 && git push origin main && git checkout v2`。
+  如需短分支，从 `v2` 拉 `wp/<nn>-<name>`，验收后合回 `v2`。
 - commit 信息用中文，说明“做了什么、为什么”；禁止 AI 署名/Co-Authored-By。
 - 禁止提交：`__pycache__/`、`.pytest_cache/`、`reports/`、`.env.local`、密码、`.sessions/`。
